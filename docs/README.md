@@ -2,14 +2,28 @@
 
 - 研究日期：2026-12-14 到 2026-12-17
 - 目標工具：Claude Code、Codex CLI、Antigravity CLI（`agy`）、GitHub Copilot CLI
-- 階段：第一輪（`01` 到 `09`）完成。第二輪（`10` 到 `15`）只剩 `15`，它在 2026-12-17 暫停。**尚未決定任何方案。**
-- 本檔的用途：整理事實、選項、還不知道的事。本檔不含建議。
-- 本檔已併入 `10` 到 `14`。`15` 完成後會再補。
+- 階段：研究的第一輪（`01` 到 `09`）與第二輪（`10` 到 `15`）完成。第二階段（決定與實作）從 2026-12-18 開始，進行中。
+- 本檔的用途：整理事實、選項、還不知道的事。本檔不含建議；決定寫在 [decisions/](decisions/README.md)。
+- 本檔已併入 `10` 到 `15`。
 
 ## 研究問題
 
 工程師同時使用多個 coding agent。
 知識與 context 要怎麼保存，才能在 agent 之間順暢切換？
+
+## 第二階段：決定與實作
+
+研究完成後，使用者把決定交給主 agent。主 agent 依研究結果決定，subagent 實作與測試。
+
+| 內容 | 位置 |
+|---|---|
+| 決定與原因 | [decisions/](decisions/README.md) |
+| 實作：`xa` 小工具、專案模板、`handoff` 與 `resume` skill | `../kit/` |
+| Copilot CLI 的本機實測 | `research/16`（進行中） |
+| rulesync 的隔離試用 | `research/17`（進行中） |
+| 模板的端到端實測 | `research/18`（進行中） |
+
+本檔其他章節仍是研究的整理，維持中性寫法。
 
 ## 文件索引
 
@@ -29,7 +43,10 @@
 | [research/12-codebus-local-profile.md](research/12-codebus-local-profile.md) | codebus 的本機紀錄：一個 LLM wiki 加 MCP 的實作 | 完成；只用本機資料 |
 | [research/13-knowledge-saas-context-products.md](research/13-knowledge-saas-context-products.md) | 知識庫 SaaS（Notion 等）與現成的 context 產品 | 完成 |
 | [research/14-product-integrated-context.md](research/14-product-integrated-context.md) | 整合在產品裡的共用 context：多 agent 終端機、各家平台 | 完成 |
-| [research/15-landscape-scan.md](research/15-landscape-scan.md) | 廣度掃描：找出前面沒有涵蓋的做法家族 | 已暫停；初稿已寫出，補查與檢查還沒做 |
+| [research/15-landscape-scan.md](research/15-landscape-scan.md) | 廣度掃描：找出前面沒有涵蓋的做法家族 | 完成 |
+| research/16-copilot-cli-local.md | Copilot CLI 的本機實測 | 進行中 |
+| research/17-rulesync-trial.md | rulesync 的隔離試用 | 進行中 |
+| research/18-kit-e2e-verification.md | 模板與交接 skill 的端到端實測 | 進行中 |
 
 每份文件的規則：
 
@@ -339,6 +356,19 @@ Hooks 與 subagent 定義沒有標準。Agent Plugins 1.0.0 明文排除這兩�
 
 對照組：一個工具跑多家模型。Copilot CLI 可以跑 Claude、GPT、Gemini 模型。opencode 也是這個做法。這個做法減少換工具的次數，代價是放棄各家 CLI 的原生功能。
 
+`15` 另外找到 6 個家族。它們多半屬於組織層，或還是草案，所以沒有列入上表：
+
+| 家族 | 做什麼 | 和四個工具的關係 |
+|---|---|---|
+| 模型 API gateway 與 proxy | 把模型流量改送到一個 gateway，做路由、計費、記錄 | 四個工具都有接點。沒有找到能同時替四個工具注入記憶的 proxy |
+| git 原生的 session 紀錄 | 把對話紀錄或歸因存進 git，例如 Entire CLI | 紀錄跟著 repo 走，但不會自動變成下一個 agent 的 context |
+| 帶 lockfile 的 agent 套件管理 | 把指令、skills、MCP 當相依套件管理，例如 APM | 規格 OpenAPM v0.1 還是 working draft |
+| 跨工具的組織政策派送 | 管理員統一派送設定 | 四家格式不同。跨工具的只找到 Databricks 的 Beta 功能，不含 `agy` |
+| 聊天產品的記憶層 | 瀏覽器聊天頁的記憶 | 到不了四個 CLI |
+| 交換格式草案 | 記憶、trajectory、歸因的中立格式 | 四個工具都還沒實作 |
+
+細節在 `15` §2。
+
 ### 各類別的關鍵事實
 
 **A. 靠標準檔案**
@@ -429,6 +459,7 @@ Hooks 與 subagent 定義沒有標準。Agent Plugins 1.0.0 明文排除這兩�
 |---|---|---|---|
 | arXiv 2610.30571 | 指令檔和現有程式碼衝突時，agent 跟哪一邊。40 個專案、320 次執行 | 90.1% 跟隨過時的指令檔。加一句「既有程式碼優先」後，跟隨程式碼的比例從 4.2% 升到 91.4% | 量的是指令檔，不是 wiki |
 | Cisco 的研究（2026-04-01） | 記憶污染 | Claude Code 的 `MEMORY.md` 被改寫後，污染跨專案持續存在 | 第三方研究 |
+| 實務者回報（Zenn，2026-12-14） | 換 agent 時的過時文件 | 過時的規格文件讓另一個 agent 把程式碼改回舊方針。作者改用 GitHub Issues 記進度 | 單一案例；第三方（`15` §3） |
 
 ### 索引與 code graph
 
