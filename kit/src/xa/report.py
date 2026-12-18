@@ -1,0 +1,81 @@
+"""Findings (doctor-style results) and diff rendering."""
+
+from __future__ import annotations
+
+import difflib
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from xa.fsutil import decode_for_display, split_lines
+
+LEVELS = ("error", "warning", "info")
+
+
+@dataclass
+class Finding:
+    level: str
+    code: str
+    message: str
+    fix: str = ""
+
+    def __post_init__(self) -> None:
+        if self.level not in LEVELS:
+            raise ValueError(f"unknown level {self.level!r}")
+
+    def to_dict(self) -> dict[str, str]:
+        return {"level": self.level, "code": self.code, "message": self.message, "fix": self.fix}
+
+
+def has_errors(findings: list[Finding]) -> bool:
+    return any(f.level == "error" for f in findings)
+
+
+def summarize(findings: list[Finding]) -> str:
+    counts = {level: sum(1 for f in findings if f.level == level) for level in LEVELS}
+    errors = f"{counts['error']} error" + ("" if counts["error"] == 1 else "s")
+    warnings = f"{counts['warning']} warning" + ("" if counts["warning"] == 1 else "s")
+    return f"{errors}, {warnings}, {counts['info']} info"
+
+
+def format_findings(findings: list[Finding]) -> list[str]:
+    """One line per finding, plus a "fix:" line when there is a fix."""
+    if not findings:
+        return ["No problems found."]
+    out = []
+    for f in findings:
+        out.append(f"{f.level:<8}{f.code}: {f.message}")
+        if f.fix:
+            out.append(f"{'':<8}fix: {f.fix}")
+    return out
+
+
+def render_diff(
+    old: bytes | None,
+    new: bytes | None,
+    label: str,
+    transform: Callable[[str], str] | None = None,
+    context: int = 3,
+) -> list[str]:
+    """Unified diff lines between two file versions (None means the file is absent).
+
+    transform rewrites both texts before diffing (used to hide secrets).
+    context: unchanged lines shown around each change.
+    """
+    if old == new:
+        return []
+    old_text, new_text = decode_for_display(old), decode_for_display(new)
+    if transform is not None:
+        old_text, new_text = transform(old_text), transform(new_text)
+    out = []
+    for line in difflib.unified_diff(
+        split_lines(old_text),
+        split_lines(new_text),
+        fromfile="/dev/null" if old is None else f"a/{label}",
+        tofile="/dev/null" if new is None else f"b/{label}",
+        n=context,
+    ):
+        if line.endswith("\n"):
+            out.append(line.rstrip("\r\n"))
+        else:
+            out.extend([line, "\\ No newline at end of file"])
+    return out

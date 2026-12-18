@@ -1,0 +1,53 @@
+[project]
+name = "xa"
+dynamic = ["version"]
+description = "Share instructions, skills and MCP settings across Claude Code, Codex CLI, agy and Copilot CLI."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+xa = "xa.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/xa/__init__.py"
+
+[tool.hatch.build]
+# Do not let a .gitignore (here or in a parent directory) decide what ships.
+# The project templates contain dot paths such as .agents/skills/ that must
+# always be packaged.
+ignore-vcs = true
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/xa"]
+exclude = ["**/__pycache__", "**/*.py[co]", "**/*.xa-tmp"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/xa", "tests", "README.md", "pyproject.toml"]
+exclude = ["**/__pycache__", "**/*.py[co]", "**/*.xa-tmp"]
+
+[dependency-groups]
+dev = [
+    "mypy>=2.5.0",
+    "pytest",
+    "pytest-cov",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "e2e: end-to-end tests that run the installed xa command",
+]
+
+[tool.mypy]
+python_version = "3.11"
+files = ["src/xa"]
+strict = true
+
+[tool.coverage.run]
+source = ["xa"]
+branch = true

@@ -1,0 +1,81 @@
+"""Small builders shared by the unit tests."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from xa import fsutil
+
+
+def write(path: Path, text: str | bytes) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(text, bytes):
+        path.write_bytes(text)
+    else:
+        path.write_bytes(text.encode("utf-8"))
+    return path
+
+
+def skill_text(name: str, description: str | None = None) -> str:
+    desc = description if description is not None else f"Does {name}."
+    return f"---\nname: {name}\ndescription: {desc}\n---\n\n# {name}\n"
+
+
+def make_skill(root: Path, name: str, body: str | None = None, extra: dict | None = None) -> Path:
+    """Create root/name/SKILL.md (valid frontmatter unless body is given)."""
+    folder = root / name
+    write(folder / "SKILL.md", body if body is not None else skill_text(name))
+    for rel, content in (extra or {}).items():
+        write(folder / rel, content)
+    return folder
+
+
+def make_link(link: Path, target: Path) -> Path:
+    link.parent.mkdir(parents=True, exist_ok=True)
+    fsutil.create_dir_link(link, target)
+    return link
+
+
+def make_broken_link(link: Path, gone_target: Path) -> Path:
+    """Create a junction (or symlink) whose target no longer exists."""
+    gone_target.mkdir(parents=True, exist_ok=True)
+    make_link(link, gone_target)
+    os.rmdir(gone_target)
+    return link
+
+
+def symlinks_supported(tmp_path: Path) -> bool:
+    probe = tmp_path / "symlink-probe"
+    try:
+        os.symlink(tmp_path, probe, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        return False
+    os.unlink(probe)
+    return True
+
+
+def tree_snapshot(root: Path) -> dict[str, tuple]:
+    """Every entry under root, without following nested links.
+
+    Maps the relative path to ("dir",), ("file", bytes) or ("link", kind, target).
+    """
+    result: dict[str, tuple] = {}
+
+    def walk(folder: Path, rel: str) -> None:
+        with os.scandir(folder) as it:
+            entries = sorted(it, key=lambda e: e.name)
+        for entry in entries:
+            child_rel = f"{rel}/{entry.name}" if rel else entry.name
+            path = Path(entry.path)
+            if fsutil.is_link(path):
+                result[child_rel] = ("link", fsutil.link_kind(path), os.readlink(path))
+            elif entry.is_dir(follow_symlinks=False):
+                result[child_rel] = ("dir",)
+                walk(path, child_rel)
+            else:
+                result[child_rel] = ("file", path.read_bytes())
+
+    if os.path.isdir(root):
+        walk(Path(root), "")
+    return result
