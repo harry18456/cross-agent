@@ -23,6 +23,7 @@
 | [0007](0007-multi-agent-terminal-optional.md) | 多 agent 終端機：選用 | 問題 7 | 已決定 |
 | [0008](0008-mcp-config-single-source.md) | MCP 設定：專案層以 `.mcp.json` 為來源 | 範圍較小的問題 1 | 已實測 |
 | [0009](0009-own-tool-not-generator.md) | 同步工具：用自己的小工具 xa，不用 rulesync | `0002`、`0003`、`0008` 的實作 | 已決定 |
+| [0010](0010-project-layer-first.md) | 範圍：以專案層為主，全域層選用 | 使用者的問題：影響全域還是專案 | 已決定 |
 
 ## 合起來的樣子
 
@@ -33,5 +34,5 @@
 | 進行中的任務 | 專案根目錄的 `HANDOFF.md` | `handoff`、`resume` 兩個 skill，加上 `AGENTS.md` 的規則 |
 | 專案 skills | 專案的 `.agents/skills/` | Claude 經由 `.claude/skills` junction，其他直接讀 |
 | 專案 MCP server | 專案的 `.mcp.json` | Codex 與 `agy` 讀 `xa mcp` 產生的檔 |
-| 個人規則 | `~/.agents/instructions/shared.md` | `xa sync` 寫到四個工具各自的位置 |
-| 個人 skills | `~/.agents/skills/` | Claude 經由單一 skill 的 junction，其他直接讀 |
+| 個人規則（選用，`0010`） | `~/.agents/instructions/shared.md` | `xa sync` 寫到四個工具各自的位置 |
+| 個人 skills（選用，`0010`） | `~/.agents/skills/` | Claude 經由單一 skill 的 junction，其他直接讀 |

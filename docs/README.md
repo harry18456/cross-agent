@@ -304,6 +304,7 @@ MCP 的 client 設定檔沒有標準。提案 SEP-2633 在 2026-11-27 關閉，�
 - `agy -p` 有一個指令被允許清單擋下時，整個回合就結束。結束碼仍是 0，回答是空字串，結果事件的 `denied_actions` 有紀錄（實測，`18` §5.2）。
 - Codex 的 `workspace-write` 沙盒把 `.agents/` 當成唯讀，和 `.git/` 一樣（實測，`18` §5.2）。
 - Codex 在 Windows 用另一個帳號執行 shell 指令。這個帳號建立的部分檔案，例如 Python 3.13 的 `.pytest_cache`，使用者與其他 agent 讀不到也刪不掉（實測，`18` §5.6）。
+- 用繁體中文、不提 skill 名稱要求交接或接手時，三個工具都用了 `handoff` 與 `resume`（實測，`18` §8）。
 
 ### Hooks、subagent、plugin
 
