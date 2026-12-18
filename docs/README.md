@@ -258,13 +258,18 @@ Claude Code、Codex、`agy` 都列出同一個 skill。Copilot CLI 也只列出 
 
 | 項目 | Claude Code | Codex CLI | `agy` | Copilot CLI |
 |---|---|---|---|---|
-| 專案層 | `.mcp.json` | `.codex/config.toml`（需 trusted） | `.agents/mcp_config.json` | `.mcp.json`、`.github/mcp.json` |
+| 專案層 | `.mcp.json`（實測，`18` §7） | `.codex/config.toml`（需 trusted；實測，`18` §7） | `.agents/mcp_config.json`（實測，`18` §7） | `.mcp.json`、`.github/mcp.json` |
 | 使用者層 | `~/.claude.json` | `~/.codex/config.toml` | `~/.gemini/config/mcp_config.json` | `~/.copilot/mcp-config.json` |
 | 格式 | JSON，`mcpServers` | TOML，`[mcp_servers.<name>]` | JSON，`mcpServers`；遠端用 `serverUrl` 或 `url` | JSON，`mcpServers`；`tools` 可以省略，預設全部（實測，`16`） |
 | 讀專案的 `.mcp.json` | 是 | 否 | 否，會忽略 | 是；資料夾要先被信任（實測，`16`） |
 | 傳輸 | stdio、http、sse、ws | stdio、Streamable HTTP | stdio、Streamable HTTP；不支援 SSE | `local` 或 `stdio`、`http`（Streamable HTTP）、`sse` |
 
-MCP 的 client 設定檔沒有標準。提案 SEP-2633 在 2026-11-27 關閉，沒有合併。這一節只有 Copilot CLI 欄有實測（`16`，離線模式）。用某些 GitHub 帳號時，組織的 Copilot policy 會停用第三方 MCP server（`16` §1.3）。
+MCP 的 client 設定檔沒有標準。提案 SEP-2633 在 2026-11-27 關閉，沒有合併。實測：Claude Code、Codex、`agy` 經由各自的設定檔，呼叫到同一個 stdio server（`18` §7）。Copilot CLI 見 `16`（離線模式）。
+
+- `codex exec` 呼叫 MCP 工具前要核准：`mcp_servers.<server>.tools.<tool>.approval_mode = "approve"`。只信任專案不夠（實測，`18` §7）。
+- `agy` 的 headless 模式要在允許清單加 `mcp(<server>/<tool>)`。`agy mcp list` 不列出 `.agents/mcp_config.json` 的 server（實測，`18` §7）。
+- Claude Code 的 `claude -p` 不經核准就載入 `.mcp.json` 的 server。互動模式第一次會詢問（`18` §7）。
+- 用某些 GitHub 帳號時，組織的 Copilot policy 會停用第三方 MCP server（`16` §1.3）。
 
 ### 記憶
 
@@ -322,7 +327,7 @@ Hooks 與 subagent 定義沒有標準。Agent Plugins 1.0.0 明文排除這兩�
 | 專案層 MCP 設定 | 2 個：Claude Code、Copilot CLI | `.mcp.json` |
 | headless 呼叫 | 4 個 | 各自的 `-p` 或 `exec` 指令 |
 | repo 內的 Markdown 檔 | 4 個 | agent 直接讀檔 |
-| 同一個 MCP server | 4 個（文件）。Copilot CLI 已實測（`16`） | stdio 或 Streamable HTTP。設定檔要為每個工具各寫一份 |
+| 同一個 MCP server | 4 個。Claude Code、Codex、`agy` 實測（`18` §7）；Copilot CLI 離線模式實測（`16`） | stdio 或 Streamable HTTP。設定檔要為每個工具各寫一份 |
 | 指令檔內的引用語法 | 0 個共通 | 三種語法互不相容 |
 | 全域指令檔 | 0 個 | 沒有共用位置 |
 | 記憶 | 0 個 | 沒有共用格式 |
@@ -673,7 +678,7 @@ Hooks 與 subagent 定義沒有標準。Agent Plugins 1.0.0 明文排除這兩�
 ### 只有文件依據，沒有實測
 
 1. GitHub Copilot CLI 的模型回答與 skill 執行。載入行為已在 `16` 實測。
-2. MCP 設定（Copilot CLI 除外）、記憶、hooks、subagent、plugin。
+2. 記憶、hooks、subagent、plugin。MCP 只實測了專案層（`16`、`18` §7），使用者層沒有。
 3. 全域目錄的 junction：只實測了 Claude Code 的單一 skill junction（`19`）。
 4. `agy` 與 Copilot CLI 的全域指令檔引用；任何工具的跨目錄引用。
 5. symlink 形式的指令檔與 skill。

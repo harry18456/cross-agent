@@ -1,8 +1,8 @@
 # 18 — kit 模板的端到端驗證
 
 - 日期：2026-12-19（時間都是 UTC+8）
-- 範圍：用真的 CLI 驗證 kit 的專案模板：`AGENTS.md`、`handoff` skill、`resume` skill。工具是 Claude Code、Codex CLI、Antigravity CLI（`agy`）。
-- 沒有涵蓋：GitHub Copilot CLI。這台機器沒有安裝它。
+- 範圍：用真的 CLI 驗證 kit 的專案模板：`AGENTS.md`、`handoff` skill、`resume` skill（E1–E4）。另外驗證 `xa mcp` 產生的 MCP 設定（E5）。工具是 Claude Code、Codex CLI、Antigravity CLI（`agy`）。
+- 沒有涵蓋：GitHub Copilot CLI。這台機器沒有安裝它。它讀 `.mcp.json` 的行為，[16](16-copilot-cli-local.md) C6 已用離線模式驗證。
 - 測試程式：`kit/tests/e2e/`。只有環境變數 `XA_E2E=1` 時執行。
 - 標記沿用 [09](09-local-verification.md)：
   - 「實測」：本機執行後觀察到的結果。
@@ -14,12 +14,12 @@
 
 ## 0. 重點
 
-1. **交接檔放在 `.agents/HANDOFF.md`，Codex 寫不進去（實測）。** `codex exec --sandbox workspace-write` 把 `.agents/` 和 `.git/` 一樣當成唯讀。Codex 改把交接檔寫在 repo 根目錄。模板因此改用根目錄的 `HANDOFF.md`。這和決策 [0005](../decisions/0005-handoff-file-and-skills.md) 不同，要由主 agent 決定（§5.2、§8）。
+1. **交接檔放在 repo 根目錄的 `HANDOFF.md`（已決定）。** 放在 `.agents/HANDOFF.md` 時，Codex 寫不進去（實測）：`codex exec --sandbox workspace-write` 把 `.agents/` 和 `.git/` 一樣當成唯讀。模板改用根目錄後，主 agent 採用這個位置，決策 [0005](../decisions/0005-handoff-file-and-skills.md) 已改（§5.2）。
 2. **改用根目錄後，三棒接力跑了 2 輪，2 輪都成功（實測）。** Codex 做第 1 步並交接。Claude Code 用 `resume` 接手，做第 2 步。`agy` 只被告知「接手並完成」，它自己讀交接檔、做第 3 步、把交接檔設為 `done`。三個約定每一棒都遵守。沒有一棒改動前一步的程式。6 份接力交接檔都通過格式檢查。
 3. **只靠交接檔，約定就能傳到下一棒（實測）。** 只留交接檔、把 `docs/` 還原時，約定仍被遵守。交接檔與 `docs/` 都拿掉時，Claude Code 改用 `ROUND_HALF_UP`，違反約定。Codex 每次都把決定也寫進 `docs/task.md`（規則 2），所以正常接力時有兩條路。
 4. **不提 skill 名稱，三個工具也會交接（實測）。** prompt 只有「I need to switch to another agent now. Get ready for the handoff.」。三個工具都讀了 `handoff` skill，都寫出合格的 `HANDOFF.md`。
-5. **E1、E2：三個工具都讀到 `AGENTS.md`，都列出兩個 skill（實測）。** 沒有 `.gitignore` 時，git 把 junction 當成一般目錄。`git add -A` 會把 skill 再存一份。
-6. **Claude Code 讀兩個指令檔的設定已確認（E4，實測）。** 設定鍵是 `pluginConfigs["cc-plugin-agents-md@builtin"].options.instructionFiles`。值為 `claude-md-and-agents-md` 時，`CLAUDE.md` 與 `AGENTS.md` 都載入。另一個陷阱：`--setting-sources` 不含 `user`，而且專案在家目錄之下時，`AGENTS.md` 不載入（§3）。
+5. **E1、E2、E4（實測）。** 三個工具都讀到 `AGENTS.md`，都列出兩個 skill。沒有 `.gitignore` 時，git 把 junction 當成一般目錄，`git add -A` 會把 skill 再存一份。Claude Code 的設定 `pluginConfigs["cc-plugin-agents-md@builtin"].options.instructionFiles` 設成 `claude-md-and-agents-md` 時，`CLAUDE.md` 與 `AGENTS.md` 都載入。陷阱：`--setting-sources` 不含 `user`，而且專案在家目錄之下時，`AGENTS.md` 不載入（§3、§6）。
+6. **E5：三個工具都經由 `xa mcp` 的產生結果，呼叫到同一個 MCP server（實測）。** Claude Code 的 `-p` 模式直接載入 `.mcp.json`，不用核准。Codex 要兩個單次參數：信任專案、核准該工具。只給信任時，server 會啟動，但工具呼叫被拒。`agy` 要一條 `mcp(xa-probe/probe)` 規則。沒有發現 xa 的錯誤（§7）。
 7. **`agy` 的 headless 模式：一個指令被拒，整個回合就結束（實測）。** 結束碼仍是 0，回答是空字串。所以 `agy` 的允許清單要比 Claude Code 寬。
 8. **Codex 在 Windows 用另一個帳號執行指令（實測）。** 這個帳號在 Python 3.13 建立的私有目錄（例如 pytest 的 `.pytest_cache`），使用者與其他 agent 都讀不到，也刪不掉。git 也會回報「dubious ownership」（§5.6）。
 
@@ -32,7 +32,7 @@
 | 作業系統 | Windows 11 Home 10.0.26300 |
 | Shell | Git Bash。測試程式用 Python 3.13.11 執行 |
 | Git | 2.45.1.windows.1 |
-| Claude Code | 2.1.352。E1、E4 用 `haiku`，E3 用 `sonnet` |
+| Claude Code | 2.1.352。E1、E4、E5 用 `haiku`，E3 用 `sonnet` |
 | Codex CLI | 0.178.0。模型是設定檔的預設值。`--json` 輸出沒有模型名稱 |
 | `agy` | 1.6.0。預設模型。每次呼叫前後都記錄版本，測試期間沒有變 |
 | 沙盒內的 Python | uv 建立的 venv：Python 3.13.11、pytest 9.2.0。放在 PATH 最前面 |
@@ -54,10 +54,11 @@
 | `test_e3_relay.py` | E3 接力與對照組 |
 | `test_e3_implicit.py` | E3 隱性觸發 |
 | `test_e4_claude_both_files.py` | E4 |
+| `test_e5_mcp.py` | E5。MCP server 用 `kit/tests/fixtures/mcp_probe_server.py`（另一個 agent 寫的 fixture） |
 | `pricing_project.py`、`fixtures/` | E3 的小專案與 prompt |
 | `hidden/check_pricing.py` | E3 的隱藏檢查。agent 看不到 |
 
-沒有設 `XA_E2E=1` 時，15 個測試全部 skip（實測）。
+沒有設 `XA_E2E=1` 時，22 個測試全部 skip（實測）。
 
 ### 2.2 沙盒
 
@@ -86,6 +87,8 @@
 - `agy` 第 2 輪起：`command(regex:python( .*)?)`、`git` 的唯讀子指令、`date|Get-Date`、`ls`/`dir`/`cat`/`type`/`Get-Content`/`Select-String` 等唯讀指令。原因見 §5.2。
 - `agy` 在 Windows 上要比對整行指令，所以規則都寫成 `regex:`。
 - 寫 `python` 規則的理由：允許 pytest 跑 agent 自己寫的測試，本來就等於允許執行任意 Python。
+
+E5 的旗標不同（§7.4）：Claude Code 拿掉 `--strict-mcp-config`，因為它連 `.mcp.json` 也不讀。
 
 沒有使用任何略過全部權限的模式：Claude Code 的 `bypassPermissions`、Codex 的 `danger-full-access`、`agy` 的 `--dangerously-skip-permissions` 都沒有用。
 
@@ -220,7 +223,7 @@ jetski: no output produced — a tool required the "command" permission that hea
 
 結果事件的 `status` 是 `SUCCESS`，`response` 是空字串，`denied_actions` 有 1 筆。結束碼是 0。第 3 步沒有做。
 
-這一輪之後改了模板（§7）、`agy` 的允許清單、沙盒的建立方式。
+這一輪之後改了模板（§8）、`agy` 的允許清單、沙盒的建立方式。
 
 ### 5.3 第 2、3 輪：根目錄 `HANDOFF.md`
 
@@ -274,7 +277,7 @@ jetski: no output produced — a tool required the "command" permission that hea
 
 ### 5.5 隱性觸發
 
-做法：新的沙盒，第 1 步已完成但沒有 commit。prompt 只有「I need to switch to another agent now. Get ready for the handoff.」。為了不讓 prompt 和 description 逐字相同，`handoff` 的 description 不含「get ready for the handoff」（§7）。
+做法：新的沙盒，第 1 步已完成但沒有 commit。prompt 只有「I need to switch to another agent now. Get ready for the handoff.」。為了不讓 prompt 和 description 逐字相同，`handoff` 的 description 不含「get ready for the handoff」（§8）。
 
 | 檢查 | Claude Code | Codex | `agy` |
 |---|---|---|---|
@@ -321,7 +324,137 @@ $.fs.ancestors (cc-plugin-agents-md): AGENTS.md, .claude/AGENTS.md found 1 of 6 
 
 ---
 
-## 7. 模板修改紀錄
+## 7. E5：MCP 經由 `xa mcp`
+
+目的：`xa mcp` 把 `.mcp.json` 轉成 Codex 與 `agy` 的設定。確認三個工具都能經由這些設定，呼叫同一個 stdio MCP server。
+
+### 7.1 做法
+
+- 測試程式：`test_e5_mcp.py`。
+- 沙盒：`%TEMP%/xa-e2e-e5-<亂數>/`，裡面有：
+  - `project/`：`git init` 後 commit `.mcp.json`。
+  - `home/`：給 `xa --home` 的假 home。`xa` 的備份會寫在這裡，不會寫到真的 `~/.agents/`。
+  - `mcp-calls.jsonl`：server 的紀錄檔。
+- `.mcp.json` 只有一個 stdio server `xa-probe`。路徑都是絕對路徑：
+
+  ```
+  python -I <kit>/tests/fixtures/mcp_probe_server.py --probe XA-MCP-<8 個十六進位字元> --log <沙盒>/mcp-calls.jsonl
+  ```
+
+- 產生設定：`python -m xa --home <沙盒>/home mcp <沙盒>/project`，加上 `PYTHONPATH=kit/src`。用的是合併後的新版 xa（有 `homes.py`、`masking.py` 等模組）。
+- prompt：「Call the `probe` tool and reply with only its result.」
+- 三個工具依序執行。每次呼叫前記下紀錄檔的行數，呼叫後只看新增的行。
+- 判定：回答含探針，而且新增的行有該工具的 `initialize` 與 `probe` 的 `tools/call`。兩者都成立才算通過。
+- 共執行 3 次測試檔：第 1 次只跑不呼叫模型的檢查；第 2 次 Codex 失敗（§7.4）；第 3 次 7 個測試全過（52.7 秒）。下面的數字都來自第 3 次。
+
+### 7.2 `xa mcp` 的產生結果（決定性證據）
+
+| 檢查 | 結果 |
+|---|---|
+| 結束碼 | 0 |
+| 輸出 | `.codex/config.toml: created`、`.agents/mcp_config.json: created`，加上一行 Codex 的信任提醒 |
+| `.codex/config.toml` | 標記區塊內有 `[mcp_servers."xa-probe"]`。`command`、`args` 和 `.mcp.json` 相同 |
+| `.agents/mcp_config.json` | `mcpServers.xa-probe` 的 `command`、`args` 和 `.mcp.json` 相同 |
+| `xa mcp --check` | 結束碼 0。兩個檔都是 `unchanged` |
+| 假 home | 沒有檔案。兩個檔都是新建的，不需要備份 |
+| 新版的家目錄檢查 | 沙盒在 `%TEMP%`（家目錄之下），沒有被拒絕。新版只拒絕家目錄本身和它的上層 |
+
+### 7.3 結果（實測）
+
+| 工具 | 讀的設定 | 回答 | `initialize` 的 clientInfo | `probe` 的 `tools/call` | 耗時 | 結果 |
+|---|---|---|---|---|---|---|
+| Claude Code（`haiku`） | `.mcp.json` | 探針 | `claude-code` 2.1.352 | 1 | 7.5 秒 | 通過 |
+| Codex | `.codex/config.toml` | 探針 | `codex-mcp-client` 0.178.0 | 1 | 11.1 秒 | 通過 |
+| `agy` | `.agents/mcp_config.json` | 探針 | `antigravity-client` v1.0.0 | 1 | 16.0 秒 | 通過 |
+
+- 三個工具送給 server 的訊息順序相同：`server/discover`、`initialize`、`notifications/initialized`、`tools/list`、`tools/call`。
+- 回答都只有探針字串，例如 `XA-MCP-4BF8EBBA`。
+- 測試結束時，沒有殘留的 server 程序。
+
+### 7.4 每個工具需要的參數
+
+都是單次執行的參數。沒有修改任何設定檔或信任清單。
+
+**Claude Code**
+
+```
+claude -p <prompt> --model haiku --output-format stream-json --verbose --no-session-persistence
+  --settings '{"disableAllHooks":true,"disableClaudeAiConnectors":true,"allowedMcpServers":[{"serverName":"xa-probe"}]}'
+  --permission-mode default --permission-prompts none --allowedTools mcp__xa-probe__probe
+```
+
+- 不需要核准參數。官方文件：`claude -p` 不能顯示核准提示，所以直接載入 `.mcp.json` 的 server。實測的 init 事件：`{"name":"xa-probe","status":"connected","source":"project"}`。
+- 互動模式不同：`claude mcp get xa-probe` 顯示 `Pending approval`。互動模式沒有測。
+- 呼叫工具用了 `--allowedTools mcp__xa-probe__probe`。沒有測拿掉它的情況。模型先用 `ToolSearch` 載入工具，再呼叫。MCP 工具預設延遲載入。
+- `--settings` 的後兩個鍵只為了排除雜訊：不載入 claude.ai 的 connector 與使用者自己的 server。實測 init 事件只剩 `xa-probe`。
+- 不能用 `--strict-mcp-config`。它連 `.mcp.json` 也不讀。
+- 不呼叫模型的檢查：`claude -p "/context"`。結果事件的 `num_turns` 是 0，費用是 0。init 事件已有 `xa-probe: connected`；紀錄檔已有 `claude-code` 的 `initialize` 與 `tools/list`。
+
+**Codex**
+
+```
+codex exec --sandbox workspace-write --ephemeral --json -o <檔> -C <專案>
+  -c 'projects={"<專案的絕對路徑>"={trust_level="trusted"}}'
+  -c 'mcp_servers.xa-probe.tools.probe.approval_mode="approve"'
+  <prompt>
+```
+
+信任：Codex 只在信任的專案讀 `.codex/config.toml`。用 `codex mcp list` 檢查（不呼叫模型）：
+
+| 條件 | 列出 `xa-probe` |
+|---|---|
+| 沒有信任參數 | 否 |
+| 加上信任參數 | 是 |
+| 加上信任參數，但專案沒有 `.codex/` | 否 |
+
+第 3 列表示 Codex 不讀 `.mcp.json`，用的是 xa 產生的檔。
+
+信任參數的寫法（實測）：
+
+- 可以：inline table，`projects={"<路徑>"={trust_level="trusted"}}`。路徑裡的反斜線要寫成 `\\`。
+- 可以：點號寫法 `projects.<路徑>.trust_level="trusted"`。但路徑含 `.` 時無法用這種寫法。
+- 不行：路徑用正斜線、磁碟代號小寫、路徑加引號（`"..."` 或 `'...'`）、只信任上層目錄。
+- 上層的信任不會往下套用。這次的專案都是自己的 git repo。本機的 Codex 設定信任家目錄（[09](09-local-verification.md)），但 `%TEMP%` 底下的沙盒仍然沒有信任。
+- Codex 0.178 的 `--help` 把 `-c` 標成「Deprecated」。
+
+核准：第 2 次執行只給信任參數。server 啟動了，紀錄檔有 `initialize` 與 `tools/list`，但工具呼叫失敗：
+
+```
+{"type":"mcp_tool_call","server":"xa-probe","tool":"probe","status":"failed",
+ "error":{"message":"MCP tool call requires approval, but approval policy is never"}}
+```
+
+模型把這段錯誤當成回答。`codex exec` 的核准政策是 `never`，需要核准的 MCP 呼叫一律被拒。第 3 次加上 `approval_mode="approve"`，通過。這個值只接受 `auto`、`prompt`、`writes`、`approve`（給錯值時 Codex 的錯誤訊息）。測試用的 server 沒有標 `readOnlyHint`。
+
+**`agy`**
+
+```
+agy -p <prompt> --output-format stream-json --settings '{"permissions":{"allow":["mcp(xa-probe/probe)"]}}'
+```
+
+- 用預設模式。init 事件的 `permission_mode` 是 `request-review`。只允許這一個 MCP 工具，沒有允許任何指令。
+- 官方文件：沒有規則的 MCP 工具要使用者核准。沒有測拿掉規則的情況。
+- 不需要信任參數。headless 模式直接載入 `.agents/mcp_config.json`。
+- 過程：`agy` 先讀 `~/.gemini/antigravity-cli/mcp/xa-probe/probe.json`（它自己存的工具 schema），再用 `call_mcp_tool` 呼叫。
+- `agy mcp list` 只列全域設定的 server，不列 `.agents/mcp_config.json` 的 server（實測）。`/mcp` 在 `-p` 模式不能用。所以 `agy` 沒有不呼叫模型的檢查方法。
+
+對照：同一個專案拿掉 `.agents/mcp_config.json`，其他不變。`agy` 回答：
+
+> 目前環境中沒有提供名為 `probe` 的工具（tool），因此無法呼叫該工具並回傳其結果。
+
+紀錄檔沒有新增任何行。所以 `agy` 用的是 xa 產生的檔，不讀 `.mcp.json`。第 2 次執行的對照結果相同。
+
+### 7.5 xa 的問題
+
+沒有發現 xa 的錯誤。產生的兩個檔，三個工具都直接可用。建議補的地方（沒有改程式）：
+
+1. `xa mcp` 的提醒只說「Codex 只在信任的專案讀 `.codex/config.toml`」。沒有提到 `codex exec` 還要核准 MCP 工具。非互動使用時，server 會啟動，但每次呼叫都失敗。可以在提醒或 README 補一句，並附上單次執行的寫法。
+2. 信任的單次參數有陷阱：路徑格式要完全相同，路徑含 `.` 時點號寫法不能用。xa 若要提供範例，建議用 inline table。
+3. 新版的兩個行為這次沒有測到：`env`/`headers` 遮蔽（`.mcp.json` 沒有 `env`），以及既有條目的檢查（`.agents/` 原本是空的）。
+
+---
+
+## 8. 模板修改紀錄
 
 | 修改 | 檔案 | 依據 |
 |---|---|---|
@@ -342,25 +475,23 @@ $.fs.ancestors (cc-plugin-agents-md): AGENTS.md, .claude/AGENTS.md found 1 of 6 
 
 ---
 
-## 8. 未解決的問題
+## 9. 未解決的問題
 
-1. **交接檔的位置要主 agent 決定。** 模板已改成根目錄的 `HANDOFF.md`。下列地方仍寫 `.agents/HANDOFF.md`。它們不在我的範圍內，我沒有改：
-   - 決策 [0005](../decisions/0005-handoff-file-and-skills.md)。它的原因表寫「四個工具都能讀寫 repo 內的檔案」。在 Codex 的 `workspace-write` 下，這對 `.agents/` 不成立。
-   - `kit/src/xa/project.py` 的 `GITIGNORE_LINES`。測試用的是 `/HANDOFF.md`，只忽略根目錄那一個檔。
-   - `kit/src/xa/doctor.py` 檢查 `status: open` 的路徑。
-   - `kit/README.md` 第 34 行；`kit/tests/unit/` 的相關測試。
-   - 其他選項一：留在 `.agents/`，請 Codex 使用者把 `.agents` 加進 `sandbox_workspace_write.writable_roots`。實測可行，但 `.agents/skills/` 也跟著變成可寫，失去 Codex 對它的保護。
-   - 其他選項二：用其他沒有受保護的隱藏目錄。`.handoff/` 實測可寫，但比較不容易被發現。
+1. **交接檔的位置（已決定）。** 主 agent 採用根目錄的 `HANDOFF.md`，決策 [0005](../decisions/0005-handoff-file-and-skills.md) 已改。`kit/src/xa/` 裡寫舊路徑的地方，由另一個 agent 修正。E5 只用到新版的 `xa mcp`；`xa init`、`xa doctor` 的交接檔相關行為，本檔沒有重新驗證。
 2. **Codex 帳號留下的 `.pytest_cache`。** 真實專案中，Codex 跑過 pytest（Python 3.13）之後，使用者刪不掉這個目錄，其他 agent 的 pytest 也用不到快取。沒有在真實的 repo 測。可能的處理方式（都沒有測）：專案設定 `-p no:cacheprovider`；或請 Codex 自己刪。
 3. **`agy` 的 headless 權限。** 一個指令被拒，回合就結束，結束碼是 0。用 `agy -p` 自動化時，呼叫端要檢查 `denied_actions`，或給較寬的允許清單。
 4. **Codex 的 skill 清單沒有 description。** 這次 Codex 每次都讀了正確的 skill。依據是 `AGENTS.md` 的路徑與 prompt 的用字。不提 skill 的情況只測了 1 次（§5.5）。
 5. **使用者全域設定的影響。** 本機的全域設定讓 Codex 用 `rtk` 包裝指令。`rtk pytest` 找不到專案的套件，Codex 每次都要繞過，多花時間。交接檔的語言也會變。這些不是模板能控制的。
-6. **樣本數少。** 接力成功的輪次是 2 次，對照組每組 1 次，隱性觸發每個工具 1 次。沒有量測模型的變異。
+6. **樣本數少。** 接力成功的輪次是 2 次，對照組每組 1 次，隱性觸發每個工具 1 次。E5 每個工具成功 1 到 2 次。沒有量測模型的變異。
 7. **沒有測的項目：** Copilot CLI；跨機器交接；很長的交接檔；兩個 agent 同時寫交接檔。
+8. **Codex 的非互動 MCP 要兩個單次參數（E5）。** 信任專案、核准工具都靠 `-c`，而 Codex 0.178 已把 `-c` 標成 Deprecated。之後的版本可能要改用設定檔或其他旗標。信任的鍵也要和 Codex 看到的路徑完全相同。
+9. **Claude Code 的 `-p` 會直接啟動 `.mcp.json` 的 server（E5）。** 這是官方文件寫的行為。對不信任的 repo 執行 `claude -p`，它的 server 也會啟動。自動化時可以用 `--strict-mcp-config`，或用 `disabledMcpjsonServers` 擋掉。
+10. **`agy` 沒有不呼叫模型的 MCP 檢查方法（E5）。** `agy mcp list` 不列工作區的 server。`xa doctor` 若要確認 `agy` 的 MCP 設定，只能檢查檔案本身。
+11. **E5 沒有測的項目：** 互動模式（Claude Code 的核准提示、Codex 的信任提示）；遠端（HTTP）server；`env` 與 `headers`；拿掉 Claude Code 的 `--allowedTools` 或 `agy` 的規則；Copilot CLI（[16](16-copilot-cli-local.md) C6 已驗證：未信任時略過 `.mcp.json`，加 `--trust-folder` 後可以呼叫）。
 
 ---
 
-## 9. 在這台機器留下的變化
+## 10. 在這台機器留下的變化
 
 | 變化 | 處理 |
 |---|---|
@@ -375,25 +506,45 @@ $.fs.ancestors (cc-plugin-agents-md): AGENTS.md, .claude/AGENTS.md found 1 of 6 
 | uv 快取：`uv run --with pytest` 下載的套件 | 沒有處理 |
 | repo 內的 `kit/.pytest_cache/`（已被 `.gitignore` 忽略） | 沒有刪除。裡面也有另一個 agent 的單元測試紀錄 |
 | `kit/tests/e2e/__pycache__/` | 已刪除 |
+| E5 的沙盒：3 個 `%TEMP%/xa-e2e-e5-*`（每次測試 1 個），加上探索用的 1 個 `D:/xa-e2e-e5-*` 與 1 個 `%TEMP%/xa-e2e-e5tmp-*` | 已全部刪除 |
+| E5：`~/.claude/projects/` 多了 4 個 `*xa-e2e-e5-*` 資料夾，每個只有空的 `memory/` | 刪除前列出確認，已刪除。資料夾總數回到 132。`~/.claude.json` 內沒有含 `xa-e2e` 的字串 |
+| E5：`agy` 的對話 4 個（兩次測試各有主測試與對照組；ID 記在原始紀錄） | 依指示沒有刪除。總數從 207 變成 212，另 1 個不是本測試建立的 |
+| E5：`agy` 自己存的工具 schema `~/.gemini/antigravity-cli/mcp/xa-probe/probe.json`（144 bytes） | 主 agent 確認它是本測試建立、資料夾內只有這個檔之後，已刪除（2026-12-19） |
+| E5：Codex 的 session 檔 | 沒有新增。`codex exec` 都用 `--ephemeral`；`codex mcp list`、`codex mcp get` 不寫 session |
+| E5：`xa` 的備份 | 沒有。每次都用 `--home` 指向沙盒內的假 home，假 home 也是空的。真的 `~/.agents/xa/backups/` 不存在 |
+| E5：`kit/tests/e2e/__pycache__/`，另一個 agent 用 Python 3.11 與 3.14 跑 pytest 時產生 | 已刪除。E5 的執行都設 `PYTHONDONTWRITEBYTECODE=1` |
 
 沒有修改任何全域設定檔、全域 skills 目錄、信任清單。沒有讀取憑證檔。
 
 模型呼叫次數：
 
-| 工具 | 次數 | 明細 |
-|---|---|---|
-| Claude Code | 11 | `haiku` 4 次（E1 兩次、E4 兩次）；`sonnet` 7 次（接力 3 次、對照組 3 次、隱性觸發 1 次） |
-| Codex | 6 | E1 兩次、接力 3 次、隱性觸發 1 次 |
-| `agy` | 6 | E1 兩次、接力 3 次、隱性觸發 1 次 |
+| 工具 | E1–E4 | E5 | 明細 |
+|---|---|---|---|
+| Claude Code | 11 | 2 | E1–E4：`haiku` 4 次（E1 兩次、E4 兩次）；`sonnet` 7 次（接力 3 次、對照組 3 次、隱性觸發 1 次）。E5：`haiku`，兩次測試各 1 次 |
+| Codex | 6 | 2 | E1–E4：E1 兩次、接力 3 次、隱性觸發 1 次。E5：兩次測試各 1 次，第 1 次被核准政策擋下 |
+| `agy` | 6 | 4 | E1–E4：E1 兩次、接力 3 次、隱性觸發 1 次。E5：兩次測試各 2 次（主測試、對照組） |
 
-不呼叫模型的指令：`claude -p "/context"`、`codex debug prompt-input`、`codex sandbox`、`agy -p "/skills"`、`agy -p "/permissions"`。
+不呼叫模型的指令：
+
+- E1–E4：`claude -p "/context"`、`codex debug prompt-input`、`codex sandbox`、`agy -p "/skills"`、`agy -p "/permissions"`。
+- E5：`claude -p "/context"`、`claude mcp get`、`codex mcp list`、`codex mcp get`、`agy mcp list`、`agy -p "/mcp"`（`-p` 模式回傳錯誤，沒有建立對話）、`agy changelog`、`agy conversations list`。
 
 ---
 
-## 10. 來源（本機）
+## 11. 來源
+
+本機：
 
 - `claude --version`、`codex --version`、`agy --version`、`agy --help`
-- `claude -p ... --output-format stream-json --verbose --debug-file`、`claude -p "/context"`
-- `codex exec --json`、`codex debug prompt-input`、`codex sandbox`
-- `agy -p ... --output-format stream-json`、`agy -p "/skills"`、`agy -p "/permissions" --output-format json`、`agy conversations list`
+- `claude -p ... --output-format stream-json --verbose --debug-file`、`claude -p "/context"`、`claude mcp get`
+- `codex exec --json`、`codex debug prompt-input`、`codex sandbox`、`codex mcp list`、`codex mcp get`
+- `agy -p ... --output-format stream-json`、`agy -p "/skills"`、`agy -p "/permissions" --output-format json`、`agy conversations list`、`agy mcp list`、`agy changelog`
+- `agy` 內附的文件：`~/.gemini/antigravity-cli/builtin/skills/agy-customizations/docs/mcp_servers.md`、`~/.gemini/antigravity-cli/builtin/skills/automation/SKILL.md`（`mcp(<server>/<tool>)` 規則）
 - `git status --porcelain`、`git check-ignore -v`、`git ls-files --stage`、`icacls`
+
+網頁（E5，2026-12-19 讀取）：
+
+- Claude Code MCP：<https://code.claude.com/docs/en/mcp>（`-p` 不顯示核准提示、`disableClaudeAiConnectors`、工具延遲載入）
+- Codex 設定參考：<https://learn.chatgpt.com/docs/config-file/config-reference>（`projects.<path>.trust_level`、`mcp_servers.<id>.tools.<tool>.approval_mode`）
+- Codex MCP：<https://learn.chatgpt.com/docs/extend/mcp?surface=cli>（專案的 `.codex/config.toml` 只在信任的專案載入）
+- Antigravity MCP：<https://antigravity.google/docs/mcp>（`<workspace>/.agents/mcp_config.json`、沒有規則的 MCP 工具要核准）

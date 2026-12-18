@@ -21,7 +21,7 @@
 | [0005](0005-handoff-file-and-skills.md) | 任務交接：根目錄的 `HANDOFF.md` 加兩個 skill | 問題 5 | 已實測 |
 | [0006](0006-code-navigation-builtin-search.md) | 程式碼導航：用內建搜尋，不加共用索引 | 問題 6 | 已決定 |
 | [0007](0007-multi-agent-terminal-optional.md) | 多 agent 終端機：選用 | 問題 7 | 已決定 |
-| [0008](0008-mcp-config-single-source.md) | MCP 設定：專案層以 `.mcp.json` 為來源 | 範圍較小的問題 1 | 已決定 |
+| [0008](0008-mcp-config-single-source.md) | MCP 設定：專案層以 `.mcp.json` 為來源 | 範圍較小的問題 1 | 已實測 |
 | [0009](0009-own-tool-not-generator.md) | 同步工具：用自己的小工具 xa，不用 rulesync | `0002`、`0003`、`0008` 的實作 | 已決定 |
 
 ## 合起來的樣子
