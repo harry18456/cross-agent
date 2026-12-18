@@ -3,6 +3,7 @@ from __future__ import annotations
 import codecs
 import errno
 import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -11,7 +12,14 @@ from xa import fsutil
 from xa import project as project_mod
 from xa.fsutil import XaError
 
-from .helpers import make_broken_link, make_link, make_skill, skill_text, tree_snapshot, write
+from .helpers import (
+    make_broken_link,
+    make_link,
+    make_skill,
+    skill_text,
+    tree_snapshot,
+    write,
+)
 
 
 def agents(p: Path) -> Path:
@@ -73,7 +81,7 @@ def test_link_refuses_wrong_target(home, project, tmp_path, run_xa):
     elsewhere.mkdir()
     agents(project).mkdir(parents=True)
     make_link(claude(project), elsewhere)
-    code, _, err = run_xa("link", project)
+    code, _, _err = run_xa("link", project)
     assert code == 2
     assert fsutil.points_to(claude(project), elsewhere)
 
@@ -125,7 +133,7 @@ def test_link_refuses_broken_agents_link(home, project, tmp_path, run_xa):
 def test_link_refuses_reverse_link(home, project, run_xa):
     make_skill(claude(project), "demo")
     make_link(agents(project), claude(project))
-    code, _, err = run_xa("link", project, "--migrate")
+    code, _, _err = run_xa("link", project, "--migrate")
     assert code == 2
     assert (claude(project) / "demo" / "SKILL.md").is_file()
 
@@ -151,7 +159,7 @@ def test_migrate_moves_and_dedupes(home, project, run_xa):
     make_skill(agents(project), "dup")
     make_skill(agents(project), "kept")
     moved_content = tree_snapshot(claude(project) / "moved")
-    code, out, _ = run_xa("link", project, "--migrate")
+    code, _out, _ = run_xa("link", project, "--migrate")
     assert code == 0
     assert fsutil.points_to(claude(project), agents(project))
     assert tree_snapshot(agents(project) / "moved") == moved_content
@@ -180,7 +188,7 @@ def test_migrate_aborts_without_changing_anything(home, project, tmp_path, run_x
         elsewhere = make_skill(tmp_path / "elsewhere", "demo")
         make_link(claude(project) / "demo", elsewhere)
     before = tree_snapshot(project)
-    code, _, err = run_xa("link", project, "--migrate")
+    code, _, _err = run_xa("link", project, "--migrate")
     assert code == 2
     assert tree_snapshot(project) == before
     assert not fsutil.is_link(claude(project))
@@ -203,7 +211,7 @@ def test_link_refuses_writes_through_links_leaving_project(home, project, tmp_pa
     outside.mkdir()
     make_link(project / ".agents", outside)
     make_skill(claude(project), "demo")
-    code, _, err = run_xa("link", project, "--migrate")
+    code, _, _err = run_xa("link", project, "--migrate")
     assert code == 2
     assert not (outside / "skills").exists()
 
@@ -299,7 +307,7 @@ def test_init_refuses_file_as_project(home, tmp_path, templates):
 
 def test_init_cli_uses_packaged_templates(home, project, templates, monkeypatch, run_xa):
     monkeypatch.setattr(project_mod, "default_template_dir", lambda: templates)
-    code, out, _ = run_xa("init", project)
+    code, _out, _ = run_xa("init", project)
     assert code == 0
     assert (project / "AGENTS.md").is_file()
 
@@ -327,7 +335,7 @@ def test_link_accepts_dangling_link_to_the_folder_it_creates(home, project, run_
     run_xa("link", project)
     os.rmdir(agents(project))
     assert fsutil.entry_state(claude(project), agents(project)) == "broken"
-    code, out, _ = run_xa("link", project)
+    code, _out, _ = run_xa("link", project)
     assert code == 0
     assert agents(project).is_dir()
     assert fsutil.points_to(claude(project), agents(project))
@@ -591,13 +599,16 @@ def test_migrate_move_back_failure_says_how_to_recover(home, project, run_xa, mo
 
 
 def test_link_warns_about_leftover_copies(home, project, run_xa):
-    # Item 1.
-    make_skill(project / ".claude" / ".skills.xa-old-1a2b3c4d", "dup")
+    # Item 1. Round 4: "dup" is not in .agents/skills, so xa keeps the folder and shows its path.
+    leftover = make_skill(project / ".claude" / ".skills.xa-old-1a2b3c4d", "dup").parent
     code, out, _ = run_xa("link", project)
     assert code == 0
-    warning = next(line for line in out.splitlines() if line.startswith("warning:"))
-    assert ".claude/.skills.xa-old-1a2b3c4d" in warning
-    assert "git add -A" in warning and "rm -rf" in warning
+    lines = out.splitlines()
+    index = next(i for i, line in enumerate(lines) if line.startswith("warning:"))
+    assert ".claude/.skills.xa-old-1a2b3c4d" in lines[index] and "git add -A" in lines[index]
+    assert lines[index + 1] == f"  {leftover}"
+    assert "rm -rf" not in out and "rmdir" not in out
+    assert leftover.is_dir()
 
 
 def test_migrate_cleanup_deletes_skill_md_first(home, project, run_xa, monkeypatch):
@@ -629,7 +640,9 @@ def test_migrate_interrupted_cleanup_prints_the_leftover_hint(home, project, run
     assert fsutil.points_to(claude(project), agents(project))
     leftovers = fsutil.find_leftovers(project / ".claude")
     assert len(leftovers) == 1
-    assert "git add -A" in out + err and f'rm -rf "{leftovers[0].as_posix()}"' in out + err
+    # Round 4: the copy matches .agents/skills, so the next `xa link` deletes it.
+    assert "git add -A" in out + err and "Run `xa link`: it deletes the folder." in out + err
+    assert "rm -rf" not in out + err
 
 
 
@@ -644,3 +657,107 @@ def test_init_without_git_counts_a_parent_folder_line(home, project, templates):
     write(project / ".gitignore", ".claude/\n")
     project_mod.run_init(home, project, template_dir=templates)
     assert (project / ".gitignore").read_text(encoding="utf-8") == ".claude/\n/HANDOFF.md\n"
+
+
+
+# --- review round 4, item 2 -------------------------------------------------------------------------
+
+
+def test_init_adds_lines_that_only_personal_rules_cover(home, git_repo, templates):
+    # A teammate's clone has no .git/info/exclude: the shared .gitignore needs the lines.
+    write(git_repo / ".git" / "info" / "exclude", "/HANDOFF.md\n.claude/\n")
+    project_mod.run_init(home, git_repo, template_dir=templates)
+    assert (git_repo / ".gitignore").read_text(encoding="utf-8") == "/HANDOFF.md\n.claude/skills\n"
+
+
+def test_init_keeps_a_bang_rule_in_gitignore(home, git_repo, templates, capsys):
+    write(git_repo / ".gitignore", "!HANDOFF.md\n")
+    project_mod.run_init(home, git_repo, template_dir=templates)
+    assert (git_repo / ".gitignore").read_text(encoding="utf-8") == "!HANDOFF.md\n.claude/skills\n"
+    out = capsys.readouterr().out
+    assert "not adding /HANDOFF.md" in out and "! rule" in out
+
+
+def test_init_keeps_a_bang_rule_without_git(home, project, templates, capsys):
+    write(project / ".gitignore", "!/HANDOFF.md\n.claude/\n")
+    project_mod.run_init(home, project, template_dir=templates)
+    assert (project / ".gitignore").read_text(encoding="utf-8") == "!/HANDOFF.md\n.claude/\n"
+    assert "not adding /HANDOFF.md" in capsys.readouterr().out
+
+
+
+# --- review round 4 addendum ------------------------------------------------------------------------
+
+
+def test_init_twice_keeps_gitignore_when_a_listed_file_is_tracked(home, git, git_repo, templates):
+    # Item 1: git check-ignore calls a tracked file not ignored even with a rule; init must not add it again.
+    text = "/HANDOFF.md\n.claude/skills\n"
+    write(git_repo / ".gitignore", text)
+    write(git_repo / "HANDOFF.md", "x\n")
+    subprocess.run([git, "-C", str(git_repo), "add", "-f", "HANDOFF.md"], check=True, capture_output=True)
+    for _ in range(2):
+        project_mod.run_init(home, git_repo, template_dir=templates)
+        assert (git_repo / ".gitignore").read_text(encoding="utf-8") == text
+
+
+def test_init_adds_the_skills_line_next_to_a_folder_only_rule(home, git_repo, templates):
+    # Item 5: ".claude/skills/" matches folders only, and .claude/skills is a link.
+    write(git_repo / ".gitignore", "/HANDOFF.md\n.claude/skills/\n")
+    for _ in range(2):
+        project_mod.run_init(home, git_repo, template_dir=templates)
+        assert (git_repo / ".gitignore").read_text(encoding="utf-8") == "/HANDOFF.md\n.claude/skills/\n.claude/skills\n"
+
+
+
+def _shared_leftover(project: Path) -> Path:
+    make_skill(agents(project), "dup", extra={"ref.md": "r"})
+    leftover = make_skill(project / ".claude" / ".skills.xa-old-1a2b3c4d", "dup", extra={"ref.md": "r"}).parent
+    (leftover / "dup" / "SKILL.md").unlink()  # half deleted
+    return leftover
+
+
+def test_link_deletes_a_leftover_whose_files_are_all_shared(home, project, run_xa):
+    # Round 4 addendum, item 3.
+    leftover = _shared_leftover(project)
+    code, out, _ = run_xa("link", project)
+    assert code == 0
+    assert not os.path.lexists(leftover)
+    assert "removed .claude/.skills.xa-old-1a2b3c4d" in out
+    backups = list((home / ".agents" / "xa" / "backups").rglob("ref.md"))
+    assert len(backups) == 1 and agents(project).joinpath("dup", "ref.md").read_text() == "r"
+
+
+def test_link_dry_run_keeps_the_leftover(home, project, run_xa):
+    leftover = _shared_leftover(project)
+    code, out, _ = run_xa("link", project, "--dry-run")
+    assert code == 0 and "would remove .claude/.skills.xa-old-1a2b3c4d" in out
+    assert leftover.is_dir()
+
+
+def test_refused_link_keeps_the_leftover(home, project, run_xa):
+    leftover = _shared_leftover(project)
+    make_skill(claude(project), "own")  # a real .claude/skills with content: needs --migrate
+    code, _, err = run_xa("link", project)
+    assert code == 2
+    assert leftover.is_dir() and "xa link" in err
+
+
+def test_link_ignores_a_folder_with_a_crafted_leftover_name(home, project, run_xa):
+    # Round 4 addendum 2, S1: never treat (or print) such a name as something xa made.
+    crafted = make_skill(project / ".claude" / ".$(echo X).xa-old-1a2b3c4d", "dup").parent
+    code, out, err = run_xa("link", project)
+    assert code == 0 and crafted.is_dir()
+    assert "$(echo X)" not in out + err
+
+
+def test_link_reports_a_leftover_it_cannot_delete(home, project, run_xa, monkeypatch):
+    leftover = _shared_leftover(project)
+
+    def locked(path):
+        raise PermissionError(13, "locked by an editor")
+
+    monkeypatch.setattr(project_mod, "remove_set_aside", locked)
+    code, _, err = run_xa("link", project)
+    assert code == 1
+    assert "locked by an editor" in err and "Check the folder, then delete it yourself:" in err
+    assert f"  {leftover}" in err.splitlines()

@@ -119,3 +119,12 @@ def test_strip_block_in_the_middle():
 def test_strip_block_at_start_of_file():
     text = "<!-- b -->\nx\n<!-- e -->\n"
     assert blocks.strip_block(text, find(text)) == ""
+
+
+
+def test_a_finding_path_gets_its_own_line():
+    # Round 4 addendum 2, S1: a path the user handles by hand is never part of a command.
+    f = Finding("warning", "x-code", "Something.", "Delete it yourself:", path="C:/a b/$(x)")
+    assert format_findings([f]) == ["warning x-code: Something.", "        fix: Delete it yourself:", "             C:/a b/$(x)"]
+    assert f.to_dict()["path"] == "C:/a b/$(x)"
+    assert "path" not in Finding("info", "y", "m").to_dict()

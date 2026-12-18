@@ -79,3 +79,52 @@ def tree_snapshot(root: Path) -> dict[str, tuple]:
     if os.path.isdir(root):
         walk(Path(root), "")
     return result
+
+
+# Paths that make Windows connect to another machine (round 4 addendum 2, S2).
+NETWORK_PATHS = (
+    r"\\attacker\share\a.md",
+    "//attacker/share/a.md",
+    r"\\?\UNC\attacker\share\a.md",
+    r"\\.\pipe\xa-probe",
+    r"\\attacker@SSL\DavWWWRoot\a.md",
+)
+
+
+def _network(value: object) -> bool:
+    try:
+        text = os.fspath(value)  # type: ignore[call-overload]
+    except TypeError:
+        return False
+    if isinstance(text, bytes):
+        text = text.decode("utf-8", "replace")
+    return text[:2] in ("\\\\", "//", "\\/", "/\\")
+
+
+def guard_network(monkeypatch) -> list[str]:
+    """Record (and fail) every file system call that gets a network path; returns the record."""
+    import builtins
+    import io
+
+    seen: list[str] = []
+
+    def guarded(func):
+        def check(*args, **kwargs):
+            for arg in args[:2]:
+                if _network(arg):
+                    seen.append(f"{func.__name__}({arg!r})")
+                    raise AssertionError(f"{func.__name__} got a network path: {arg!r}")
+            return func(*args, **kwargs)
+
+        return check
+
+    targets = [
+        (os, ("stat", "lstat", "open", "scandir", "listdir", "readlink")),
+        (os.path, ("exists", "lexists", "isfile", "isdir", "islink", "realpath", "samefile")),
+        (builtins, ("open",)),
+        (io, ("open",)),
+    ]
+    for owner, names in targets:
+        for name in names:
+            monkeypatch.setattr(owner, name, guarded(getattr(owner, name)))
+    return seen

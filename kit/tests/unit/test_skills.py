@@ -4,13 +4,21 @@ import errno
 import json
 import os
 import re
+import shutil
 from pathlib import Path
 
 import pytest
 
 from xa import fsutil, skills
 
-from .helpers import make_broken_link, make_link, make_skill, skill_text, tree_snapshot, write
+from .helpers import (
+    make_broken_link,
+    make_link,
+    make_skill,
+    skill_text,
+    tree_snapshot,
+    write,
+)
 
 
 def claude(home: Path) -> Path:
@@ -62,7 +70,7 @@ def test_status_skips_dot_folders_and_folders_without_skill_md(home, run_xa):
     make_skill(agents(home), ".system")
     (agents(home) / "no-skill-md").mkdir(parents=True)
     write(agents(home) / "loose-file.md", "x")
-    code, data = status_json(run_xa)
+    _code, data = status_json(run_xa)
     assert data["skills"] == []
 
 
@@ -160,7 +168,7 @@ def test_status_text_lists_findings(home, run_xa):
 def test_share_moves_skill_and_links_it_back(home, run_xa):
     make_skill(claude(home), "demo", extra={"scripts/run.sh": "echo hi\n"})
     before = tree_snapshot(claude(home) / "demo")
-    code, out, _ = run_xa("skills", "share", "demo")
+    code, _out, _ = run_xa("skills", "share", "demo")
     assert code == 0
     assert tree_snapshot(agents(home) / "demo") == before
     link = claude(home) / "demo"
@@ -275,7 +283,7 @@ def test_share_reports_unreadable_link(home, tmp_path, run_xa, monkeypatch):
 def test_share_blocks_path_traversal(home, run_xa, name):
     make_skill(claude(home), "demo")
     before = tree_snapshot(home)
-    code, _, err = run_xa("skills", "share", name)
+    code, _, _err = run_xa("skills", "share", name)
     assert code == 2
     assert tree_snapshot(home) == before
 
@@ -287,7 +295,7 @@ def test_unshare_moves_skill_back(home, run_xa):
     make_skill(claude(home), "demo", extra={"ref.md": "r"})
     content = tree_snapshot(claude(home) / "demo")
     run_xa("skills", "share", "demo")
-    code, out, _ = run_xa("skills", "unshare", "demo")
+    code, _out, _ = run_xa("skills", "unshare", "demo")
     assert code == 0
     assert not fsutil.is_link(claude(home) / "demo")
     assert tree_snapshot(claude(home) / "demo") == content
@@ -315,7 +323,7 @@ def test_unshare_dry_run_changes_nothing(home, run_xa):
     make_skill(claude(home), "demo")
     run_xa("skills", "share", "demo")
     before = tree_snapshot(home)
-    code, out, _ = run_xa("skills", "unshare", "demo", "--dry-run")
+    code, _out, _ = run_xa("skills", "unshare", "demo", "--dry-run")
     assert code == 0
     assert fsutil.is_link(claude(home) / "demo")
     assert tree_snapshot(home) == before
@@ -340,7 +348,7 @@ def test_unshare_restores_link_when_move_fails(home, run_xa, monkeypatch):
 
 def test_link_creates_junction_and_parent(home, run_xa):
     make_skill(agents(home), "demo")
-    code, out, _ = run_xa("skills", "link", "demo")
+    code, _out, _ = run_xa("skills", "link", "demo")
     assert code == 0
     assert fsutil.points_to(claude(home) / "demo", agents(home) / "demo")
     assert (claude(home) / "demo" / "SKILL.md").is_file()
@@ -438,7 +446,7 @@ def test_share_dedupe_moves_the_claude_copy_into_the_backup_without_copying(home
 
     monkeypatch.setattr(fsutil, "copy_tree", no_copy)
     monkeypatch.setattr(fsutil.shutil, "copy2", no_copy)
-    code, out, _ = run_xa("skills", "share", "demo")
+    code, _out, _ = run_xa("skills", "share", "demo")
     assert code == 0
     assert fsutil.points_to(claude(home) / "demo", agents(home) / "demo")
     saved = list(backups(home).glob("*/.claude/skills/demo/ref.md"))
@@ -597,8 +605,9 @@ def test_status_warns_about_leftover_copies(home, run_xa):
     finding = next(f for f in data["findings"] if f["code"] == "xa-old-leftover")
     assert finding["level"] == "warning"
     assert "~/.claude/skills/.demo.xa-old-1a2b3c4d" in finding["message"]
-    assert "git add -A" in finding["message"]
-    assert "rm -rf" in finding["fix"]
+    # Round 4: no copy in ~/.agents/skills, so the user checks it; the path stands alone.
+    assert finding["fix"] == "Check the folder, then delete it yourself:"
+    assert finding["path"] == str(claude(home) / ".demo.xa-old-1a2b3c4d")
     assert data["skills"] == []
 
 
@@ -629,7 +638,7 @@ def test_share_interrupted_cleanup_prints_the_leftover_hint(home, run_xa, monkey
     leftovers = fsutil.find_leftovers(claude(home))
     assert len(leftovers) == 1
     text = out + err
-    assert "git add -A" in text and f'rm -rf "{leftovers[0].as_posix()}"' in text
+    assert "Run `xa skills link demo`: it deletes the folder." in text and "rm -rf" not in text
 
 
 def test_share_move_back_failure_says_where_the_skill_is(home, run_xa, monkeypatch):
@@ -807,8 +816,8 @@ def test_share_cleanup_failure_exits_1_and_names_the_leftover(home, run_xa, monk
     assert fsutil.points_to(claude(home) / "demo", agents(home) / "demo")
     leftovers = fsutil.find_leftovers(claude(home))
     assert len(leftovers) == 1
-    assert "locked by an editor" in err and "git add -A" in err
-    assert f'rm -rf "{leftovers[0].as_posix()}"' in err
+    assert "locked by an editor" in err
+    assert "Run `xa skills link demo`: it deletes the folder." in err and "rm -rf" not in err
 
 
 
@@ -825,3 +834,90 @@ def test_status_table_keeps_columns_apart_for_long_folders(home, tmp_path, monke
     row = next(line for line in rows if line.startswith("demo"))
     assert re.search(re.escape(where) + r" {2,}dir {2,}[0-9a-f]{12}$", row)
     assert header.index("KIND") == row.index("dir")
+
+
+
+# --- review round 4 addendum, item 3 ----------------------------------------------------------------
+
+
+def _user_leftover(home: Path, name: str = "demo") -> Path:
+    """A copy of ~/.agents/skills/NAME left behind by a share, with its SKILL.md already deleted."""
+    shared = make_skill(agents(home), name, extra={"ref.md": "r"})
+    leftover = claude(home) / f".{name}.xa-old-1a2b3c4d"
+    shutil.copytree(shared, leftover)
+    (leftover / "SKILL.md").unlink()
+    return leftover
+
+
+def test_skills_link_deletes_a_leftover_whose_files_are_all_shared(home, run_xa):
+    leftover = _user_leftover(home)
+    other = _user_leftover(home, "other")
+    code, out, _ = run_xa("skills", "link", "demo")
+    assert code == 0
+    assert not os.path.lexists(leftover) and other.is_dir()  # only the named skill's leftover
+    assert "removed ~/.claude/skills/.demo.xa-old-1a2b3c4d" in out
+    assert list((home / ".agents" / "xa" / "backups").rglob("ref.md"))
+
+
+def test_skills_link_keeps_a_leftover_that_differs(home, run_xa):
+    leftover = _user_leftover(home)
+    write(leftover / "ref.md", "changed")
+    code, out, _ = run_xa("skills", "link", "demo")
+    assert code == 0 and leftover.is_dir()
+    lines = out.splitlines()
+    index = next(i for i, line in enumerate(lines) if line.startswith("warning:"))
+    assert lines[index + 1] == f"  {leftover}"
+
+
+def test_skills_share_deletes_the_leftover_of_that_skill(home, run_xa):
+    leftover = _user_leftover(home)
+    make_skill(claude(home), "demo", extra={"ref.md": "r"})
+    assert run_xa("skills", "share", "demo")[0] == 0
+    assert not os.path.lexists(leftover)
+
+
+def test_status_only_reports_a_leftover(home, run_xa):
+    leftover = _user_leftover(home)
+    _, data = status_json(run_xa)
+    finding = next(f for f in data["findings"] if f["code"] == "xa-old-leftover")
+    assert finding["fix"] == "Run `xa skills link demo`: it deletes the folder."
+    assert leftover.is_dir()
+
+
+def test_skills_link_dry_run_keeps_the_leftover(home, run_xa):
+    leftover = _user_leftover(home)
+    code, out, _ = run_xa("skills", "link", "demo", "--dry-run")
+    assert code == 0 and "would remove ~/.claude/skills/.demo.xa-old-1a2b3c4d" in out
+    assert leftover.is_dir()
+
+
+def test_skills_link_reports_a_leftover_it_cannot_delete(home, run_xa, monkeypatch):
+    leftover = _user_leftover(home)
+
+    def locked(path):
+        raise PermissionError(13, "locked by an editor")
+
+    monkeypatch.setattr(skills, "remove_set_aside", locked)
+    code, _, err = run_xa("skills", "link", "demo")
+    assert code == 1
+    assert "locked by an editor" in err and f"  {leftover}" in err.splitlines()
+
+
+def test_status_puts_no_unsafe_skill_name_into_a_command(home, run_xa):
+    # Round 4 addendum 2, S1: a skill folder from elsewhere could be named like shell syntax.
+    make_skill(agents(home), "a$(echo X)")
+    make_skill(agents(home), "plain")
+    _, data = status_json(run_xa)
+    fixes = {f["message"].split()[1]: f for f in data["findings"] if f["code"] == "skill-not-in-claude"}
+    assert fixes["plain"]["fix"] == "Run `xa skills link plain`." and "path" not in fixes["plain"]
+    unsafe = fixes["a$(echo"]
+    assert "$(echo X)" not in unsafe["fix"] and unsafe["path"] == "a$(echo X)"
+
+
+def test_link_error_puts_no_unsafe_name_into_a_command(home, run_xa):
+    name = "a$(echo X)&b'c"
+    make_skill(agents(home), name)
+    make_skill(claude(home), name, body="a different copy")
+    code, _, err = run_xa("skills", "link", name)
+    assert code == 2
+    assert "run `xa skills share <the name below>`" in err and f"  {name}" in err.splitlines()

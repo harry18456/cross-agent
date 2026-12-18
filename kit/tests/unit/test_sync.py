@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import codecs
-import dataclasses
 import os
 import stat
 from pathlib import Path
@@ -10,9 +9,15 @@ import pytest
 
 from xa import fsutil, sync
 from xa.homes import UserDirs
-from xa.targets import TargetPlan
 
-from .helpers import make_link, symlinks_supported, tree_snapshot, write
+from .helpers import (
+    NETWORK_PATHS,
+    guard_network,
+    make_link,
+    symlinks_supported,
+    tree_snapshot,
+    write,
+)
 
 SOURCE = "# Shared rules\n\nUse small commits.\n"
 SRC_DISPLAY = "~/.agents/instructions/shared.md"
@@ -235,7 +240,7 @@ def test_dry_run_prints_diff_and_writes_nothing(home, source, tmp_path, run_xa):
 
 
 def test_check_reports_out_of_date_then_clean(home, source, run_xa):
-    code, out, _ = run_xa("sync", "--check")
+    code, _out, _ = run_xa("sync", "--check")
     assert code == 1
     assert not paths(home)["codex"].exists()
     run_xa("sync")
@@ -306,7 +311,7 @@ def test_remove_works_without_source(home, run_xa):
 
 def test_remove_refuses_user_owned_file_mode_target(home, run_xa):
     claude = write(paths(home)["claude"], "# mine\n")
-    code, out, _ = run_xa("sync", "--remove")
+    code, _out, _ = run_xa("sync", "--remove")
     assert code == 1
     assert claude.exists()
 
@@ -324,7 +329,7 @@ def test_remove_dry_run_and_check(home, source, tmp_path, run_xa):
 
 
 def test_remove_when_nothing_is_there(home, run_xa):
-    code, out, _ = run_xa("sync", "--remove")
+    code, _out, _ = run_xa("sync", "--remove")
     assert code == 0
 
 
@@ -395,7 +400,7 @@ def test_sync_refuses_source_hard_linked_to_a_target(home, tmp_path, run_xa):
 def test_sync_refuses_source_reached_through_a_folder_link(home, tmp_path, run_xa):
     codex = write(paths(home)["codex"], "# my codex rules\n")
     alias = make_link(tmp_path / "alias", codex.parent)
-    code, _, err = run_xa("sync", "--source", alias / "AGENTS.md")
+    code, _, _err = run_xa("sync", "--source", alias / "AGENTS.md")
     assert code == 2
     assert codex.read_text(encoding="utf-8") == "# my codex rules\n"
 
@@ -552,12 +557,6 @@ def test_source_from_display_understands_tilde(home, tmp_path):
     assert sync.source_from_display(tmp_path.as_posix(), home) == tmp_path
 
 
-def test_plans_have_no_unused_fields():
-    # Item 15.
-    assert {f.name for f in dataclasses.fields(sync.SyncPlan)}.isdisjoint({"source", "remove"})
-    assert "mode" not in {f.name for f in dataclasses.fields(TargetPlan)}
-
-
 
 # --- review round 3 ----------------------------------------------------------------------------
 
@@ -659,3 +658,60 @@ def test_import_path_rules(tmp_path):
     assert import_path("~/docs/a.md", base, home) == home / "docs" / "a.md"
     absolute = tmp_path / "abs.md"
     assert import_path(str(absolute), base, home) == absolute
+
+
+@pytest.mark.parametrize("mention", ["@docs", "@docs/", "@~/guides"])
+def test_inline_reference_to_a_folder_is_not_an_import(home, run_xa, mention):
+    # Round 4 addendum, item 4: Claude Code imports files only; a folder with that name is no import.
+    write(home / ".claude" / "rules" / "docs" / "a.md", "a\n")
+    write(home / "guides" / "b.md", "b\n")
+    write(home / ".agents" / "instructions" / "shared.md", f"See {mention} for details.\n")
+    code, _, err = run_xa("sync")
+    assert code == 0, err
+
+
+# --- review round 4 addendum, item 2 ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", ["claude", "codex"])
+def test_sync_and_remove_work_again_after_emptying_a_symlinked_target(home, source, run_xa, monkeypatch, name):
+    assert run_xa("sync", "--only", name)[0] == 0
+    target = paths(home)[name]
+    _pretend_symlink(monkeypatch, target)
+    code, out, _ = run_xa("sync", "--remove", "--only", name)
+    assert code == 0 and "emptied (kept the symlink)" in out
+    assert target.read_bytes() == b""
+    code, out, _ = run_xa("sync", "--only", name)
+    assert code == 0, out
+    assert b"xa:" in target.read_bytes()
+    assert run_xa("sync", "--remove", "--only", name)[0] == 0
+    code, out, _ = run_xa("sync", "--remove", "--only", name)
+    assert code == 0 and "unchanged" in out
+
+
+@pytest.mark.parametrize("content", [b"", b"  \n\n", codecs.BOM_UTF8, codecs.BOM_UTF8 + b" \r\n"])
+def test_an_empty_claude_target_counts_as_generated_by_xa(home, source, run_xa, content):
+    target = write(paths(home)["claude"], content)
+    code, out, _ = run_xa("sync", "--only", "claude")
+    assert code == 0, out
+    assert target.read_bytes().removeprefix(codecs.BOM_UTF8).startswith(b"<!-- xa:generated")
+    assert target.read_bytes().startswith(codecs.BOM_UTF8) == content.startswith(codecs.BOM_UTF8)
+
+
+@pytest.mark.parametrize("content", [b"", b"  \n\n", codecs.BOM_UTF8 + b" \r\n"])
+def test_remove_leaves_an_empty_claude_target_alone(home, run_xa, content):
+    target = write(paths(home)["claude"], content)
+    code, out, _ = run_xa("sync", "--remove", "--only", "claude")
+    assert code == 0 and "unchanged" in out
+    assert target.read_bytes() == content
+
+
+
+@pytest.mark.parametrize("target", NETWORK_PATHS)
+def test_sync_refuses_a_network_path_without_opening_it(home, run_xa, monkeypatch, target):
+    # Round 4 addendum 2, S2: checking it would send the user's Windows credentials to that server.
+    write(home / ".agents" / "instructions" / "shared.md", f"Read @{target} first.\n")
+    seen = guard_network(monkeypatch)
+    code, _, err = run_xa("sync")
+    assert seen == []
+    assert code == 2 and "network location" in err

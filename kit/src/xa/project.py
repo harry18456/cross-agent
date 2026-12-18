@@ -27,7 +27,7 @@ from xa.fsutil import (
     is_cross_volume,
     is_link,
     is_within,
-    leftover_notice,
+    leftover_note,
     link_kind,
     move_dir,
     points_to,
@@ -60,13 +60,24 @@ def default_template_dir() -> Traversable:
 # --- .gitignore --------------------------------------------------------------------
 
 
+def gitignore_states(project: Path) -> dict[str, str]:
+    """How the repository's .gitignore files treat each GITIGNORE_LINES entry.
+
+    Only those files travel with a clone (see gitignore.repo_state).
+    """
+    return {entry: gitignore.repo_state(project, entry.removeprefix("/")) for entry in GITIGNORE_LINES}
+
+
 def gitignore_missing(project: Path) -> list[str]:
-    """The GITIGNORE_LINES whose path git does not ignore yet (see gitignore.is_ignored)."""
-    return [entry for entry in GITIGNORE_LINES if not gitignore.is_ignored(project, entry.removeprefix("/"))]
+    """The GITIGNORE_LINES that the repository's .gitignore files do not cover."""
+    return [entry for entry, state in gitignore_states(project).items() if state == gitignore.MISSING]
 
 
-def plan_gitignore(project: Path) -> tuple[bytes | None, bytes] | None:
-    """Return (old, new) bytes when lines must be added, else None."""
+def plan_gitignore(project: Path, missing: list[str] | None = None) -> tuple[bytes | None, bytes] | None:
+    """Return (old, new) bytes when lines must be added, else None.
+
+    missing: the entries to add (default: gitignore_missing).
+    """
     path = project / gitignore.NAME
     ensure_within(path, project, resolve=True, verb="read")
     exists = os.path.lexists(path)
@@ -74,7 +85,8 @@ def plan_gitignore(project: Path) -> tuple[bytes | None, bytes] | None:
         problem = replace_problem(path)
         if problem is not None:
             raise XaError(f".gitignore {problem}")
-    missing = gitignore_missing(project)
+    if missing is None:
+        missing = gitignore_missing(project)
     if not missing:
         return None
     if not exists:
@@ -353,37 +365,75 @@ class _Migration:
 
     def _finish_aside(self, aside: Path) -> None:
         """Back up the set-aside duplicates, then delete them (SKILL.md first)."""
-        message, fix = leftover_notice(aside, self._show(aside), ".agents/skills")
         try:
             saved = self.scope.save(aside, as_path=self.plan.claude)
             remove_set_aside(aside)
         except KeyboardInterrupt:
-            say(f"warning: interrupted. {message} {fix}", err=True)
+            message, fix, alone = leftover_note_for(self.plan.project, aside)
+            say(f"warning: interrupted. {message} {fix}", *([f"  {alone}"] if alone else []), err=True)
             raise
         except (OSError, XaError) as exc:
+            message, fix, alone = leftover_note_for(self.plan.project, aside)
             raise XaError(
                 f"the {LINK_WORD} is in place, but deleting {self._show(aside)} failed: {exc}. {message} {fix}",
                 1,
+                details=[alone] if alone else None,
             ) from exc
         say(f"link: backed up the duplicates to {self._show(saved)} and removed {self._show(aside)}")
 
 
+def leftover_note_for(project: Path, leftover: Path) -> tuple[str, str, str]:
+    """leftover_note for a copy of .claude/skills set aside in the project."""
+    message, fix, alone = leftover_note(
+        leftover, rel_display(leftover, project), project / ".agents" / "skills", ".agents/skills", "xa link"
+    )
+    return f"{message} `git add -A` may commit it.", fix, alone
+
+
 def _warn_leftovers(project: Path) -> None:
-    for leftover in find_leftovers(project / ".claude"):
-        message, fix = leftover_notice(leftover, rel_display(leftover, project), ".agents/skills")
-        say(f"warning: {message} {fix}")
+    for leftover in find_leftovers(project / ".claude", "skills"):
+        message, fix, alone = leftover_note_for(project, leftover)
+        say(f"warning: {message} {fix}", *([f"  {alone}"] if alone else []))
+
+
+def _tidy_leftovers(home: Path, project: Path, dry_run: bool) -> None:
+    """Delete the leftovers whose every file is also in .agents/skills (backed up first); warn about the rest."""
+    for leftover in find_leftovers(project / ".claude", "skills"):
+        shown = rel_display(leftover, project)
+        message, fix, alone = leftover_note_for(project, leftover)
+        if alone:
+            say(f"warning: {message} {fix}", f"  {alone}")
+        elif dry_run:
+            say(f"link: would remove {shown}, a copy xa set aside earlier (every file in it is also in .agents/skills)")
+        else:
+            try:
+                saved = Scope.for_project(project, Backup(home)).save(leftover, as_path=project / ".claude" / "skills")
+                remove_set_aside(leftover)
+            except (OSError, XaError) as exc:
+                raise XaError(
+                    f"could not delete {shown}: {exc}. Check the folder, then delete it yourself:",
+                    1,
+                    details=[os.path.abspath(leftover)],
+                ) from exc
+            say(
+                f"link: removed {shown}, a copy xa set aside earlier (every file in it is also in .agents/skills; "
+                f"backup: {home_display(saved, home)})"
+            )
 
 
 def _link(home: Path, project: Path, migrate: bool, dry_run: bool) -> None:
-    _warn_leftovers(project)
-    plan = plan_link(project, migrate)
+    try:
+        plan = plan_link(project, migrate)
+    except XaError:
+        _warn_leftovers(project)  # report only: a refused link changes nothing
+        raise
     if plan.status == "ok":
         say("link: OK, .claude/skills -> .agents/skills")
-        return
-    if dry_run:
+    elif dry_run:
         say(*(f"link: would {action.describe(project)}" for action in plan.actions))
-        return
-    _Migration(plan, Scope.for_project(project, Backup(home))).run()
+    else:
+        _Migration(plan, Scope.for_project(project, Backup(home))).run()
+    _tidy_leftovers(home, project, dry_run)
 
 
 def run_link(home: Path, project: Path, migrate: bool = False, dry_run: bool = False) -> int:
@@ -410,10 +460,18 @@ def _iter_templates(root: Traversable, parts: tuple[str, ...] = ()):  # type: ig
 def _init_gitignore(home: Path, project: Path, scope: Scope, dry_run: bool) -> bool:
     """Add the missing .gitignore lines. False when that was not possible."""
     try:
-        change = plan_gitignore(project)
+        states = gitignore_states(project)
+        change = plan_gitignore(project, [entry for entry, state in states.items() if state == gitignore.MISSING])
     except XaError as exc:
         say(f".gitignore: not changed: {exc.oneline()}")
         return False
+    say(
+        *(
+            f".gitignore: not adding {entry}; a ! rule in .gitignore keeps it in git, as you chose"
+            for entry, state in states.items()
+            if state == gitignore.UNIGNORED
+        )
+    )
     if change is None:
         say(".gitignore: OK")
     elif dry_run:

@@ -15,9 +15,8 @@ import re
 import secrets
 import subprocess
 
-import pytest
-
 import harness as h
+import pytest
 
 pytestmark = [
     pytest.mark.e2e,
@@ -50,12 +49,12 @@ def _deterministic_skill_listing(tool: str, sb: h.Sandbox, result: h.CallResult 
         return " ".join(h.claude_init(result).get("skills", []))
     if tool == "codex":
         p = subprocess.run(["codex", "debug", "prompt-input", "probe"], cwd=sb.root, env=h.child_env(),
-                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+                           check=False, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
         h.save_text(f"raw/e1-codex-debug-prompt-input-{sb.root.name}.json", p.stdout)
         return p.stdout
     if tool == "agy":
         p = subprocess.run(["agy", "-p", "/skills"], cwd=sb.root, env=h.child_env(),
-                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+                           check=False, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
         h.save_text(f"raw/e2-agy-skills-{sb.root.name}.txt", p.stdout)
         return p.stdout
     raise ValueError(tool)

@@ -14,6 +14,7 @@ from __future__ import annotations
 import codecs
 import contextlib
 import errno
+import filecmp
 import hashlib
 import os
 import re
@@ -26,7 +27,7 @@ import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, TypeAlias, TypeVar
 
 TMP_SUFFIX = ".xa-tmp"
@@ -34,7 +35,7 @@ LINK_MARKER_SUFFIX = ".xa-link.txt"
 # Windows virus scanners and indexers briefly lock new files; retry os.replace.
 RETRY_DELAYS = (0.02, 0.05, 0.1, 0.2, 0.4)
 LEFTOVER_MARK = ".xa-old-"  # set_aside names: .<name>.xa-old-<8 hex digits>
-_LEFTOVER_NAME = re.compile(r"^\..+\.xa-old-[0-9a-f]+$")
+_LEFTOVER_NAME = re.compile(r"^\.(.+)\.xa-old-[0-9a-f]{8}$")  # set_aside adds secrets.token_hex(4)
 # What create_dir_link makes on this platform.
 LINK_WORD = "junction" if os.name == "nt" else "symlink"
 # POSIX permission handling (private backup folders, copied file modes).
@@ -102,7 +103,7 @@ def link_kind(path: StrPath) -> str | None:
 def _strip_extended_prefix(raw: str) -> str:
     if raw.startswith("\\\\?\\UNC\\"):
         return "\\\\" + raw[8:]
-    if raw.startswith("\\\\?\\") or raw.startswith("\\??\\"):
+    if raw.startswith(("\\\\?\\", "\\??\\")):
         return raw[4:]
     return raw
 
@@ -117,6 +118,41 @@ def read_link_target(link: Path) -> Path:
 
 def _norm(path: StrPath) -> str:
     return os.path.normcase(os.path.normpath(os.path.abspath(path)))
+
+
+def is_network_path(path: StrPath) -> bool:
+    """True for a path that Windows opens over the network (SMB or WebDAV), judged from the string alone.
+
+    Any file system call on such a path can send the user's Windows sign-in
+    (an NTLM hash) to that machine, so xa never makes one for a path it read
+    from a file. Covers \\\\host\\share, //host/share, \\\\?\\UNC\\..., \\\\.\\... and
+    \\\\host@SSL\\....
+    """
+    text = os.fspath(path)
+    return text[:2] in ("\\\\", "//", "\\/", "/\\") or PureWindowsPath(text).drive[:2] in ("\\\\", "//")
+
+
+# Characters a shell may act on inside a double-quoted argument (sh, bash, PowerShell, cmd).
+_SHELL_UNSAFE = frozenset("\"'$`\\!%^&|;<>()*?[]{}")
+
+
+def shell_safe(text: str) -> bool:
+    """True when text can go between double quotes in a command the user copies and runs."""
+    return not any(ch in _SHELL_UNSAFE or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in text)
+
+
+UNSAFE_NAME_NOTE = "The name has characters a shell would act on, so it is shown on its own line; quote it."
+
+
+def command_with(command: str, value: str, what: str = "name") -> tuple[str, str]:
+    """(command ending with value, "") when value is shell_safe.
+
+    Otherwise (command ending with a placeholder, value): the caller prints value
+    on its own line, so no command the user copies runs what a name smuggles in.
+    """
+    if shell_safe(value):
+        return f"{command} {value}", ""
+    return f"{command} <the {what} below>", value
 
 
 def same_path(a: StrPath, b: StrPath) -> bool:
@@ -288,28 +324,89 @@ def remove_set_aside(path: Path) -> None:
     """
     if is_link(path):
         raise XaError(f"refusing to delete {path} as a tree: it is a link")
-    skill_files = [child for _rel, kind, child in _iter_tree(path) if kind == "file" and child.name == "SKILL.md"]
+    skill_files = [
+        child for _rel, kind, child in _iter_tree(path) if kind == "file" and child.name.casefold() == "skill.md"
+    ]
     for skill_md in skill_files:
         _unlink_file(skill_md)
     remove_tree(path)
 
 
-def find_leftovers(folder: Path) -> list[Path]:
-    """Folders set_aside made in folder that a cleanup did not finish deleting."""
+def leftover_original(name: str) -> str | None:
+    """The folder name set_aside renamed into `name`; None when xa cannot have made `name`.
+
+    The original must be a valid skill name made of shell-safe characters, so
+    a folder planted with a crafted name is never taken for a leftover.
+    """
+    match = _LEFTOVER_NAME.match(name)
+    if match is None or not shell_safe(match.group(1)):
+        return None
+    try:
+        return validate_name(match.group(1))
+    except XaError:
+        return None
+
+
+def find_leftovers(folder: Path, original: str | None = None) -> list[Path]:
+    """Folders set_aside made in folder (from `original`, or any name) that a cleanup did not finish deleting."""
     try:
         with os.scandir(folder) as it:
-            found = [Path(e.path) for e in it if _LEFTOVER_NAME.match(e.name) and e.is_dir(follow_symlinks=False)]
+            found = [
+                Path(e.path)
+                for e in it
+                if (name := leftover_original(e.name)) is not None
+                and original in (None, name)
+                and e.is_dir(follow_symlinks=False)
+            ]
     except OSError:
         return []
     return sorted(found)
 
 
-def leftover_notice(path: Path, shown: str, same_as: str) -> tuple[str, str]:
-    """(message, fix) for a leftover set-aside folder: one wording for every command."""
+def leftover_removable(leftover: Path, shared: Path) -> bool:
+    """True when xa may delete leftover: it holds no link, and each of its files
+    has a file with the same content at the same place under shared.
+
+    A leftover is usually a half-deleted copy, so this compares file by file (a
+    file missing from the leftover is fine), never a hash of the whole tree. It
+    never enters a link (os.walk enters junctions on older Pythons).
+    """
+    if is_link(leftover):
+        return False
+    try:
+        for rel, kind, path in _iter_tree(leftover):
+            twin = shared.joinpath(*rel.split("/"))
+            if kind == "link" or not stat.S_ISREG(os.lstat(path).st_mode) or not twin.is_file():
+                return False
+            if os.path.samefile(path, twin) or not filecmp.cmp(path, twin, shallow=False):
+                return False
+    except OSError:
+        return False
+    return True
+
+
+def leftover_note(path: Path, shown: str, shared: Path, shared_shown: str, rerun: str) -> tuple[str, str, str]:
+    """(message, fix, path to show on its own line) for a leftover set-aside folder.
+
+    rerun: the command that deletes it when leftover_removable allows. xa never
+    prints a delete command: a folder name could carry shell syntax.
+    """
+    if leftover_removable(path, shared):
+        return (
+            (
+                f"{shown} is a copy xa set aside and did not finish deleting. Every file in it is also in "
+                f"{shared_shown}."
+            ),
+            f"Run `{rerun}`: it deletes the folder.",
+            "",
+        )
     return (
-        f"{shown} is a copy xa set aside and did not finish deleting. Every skill in it is also in "
-        f"{same_as}, and `git add -A` may commit it.",
-        f'Delete the folder, for example: rm -rf "{Path(path).as_posix()}"',
+        (
+            f"{shown} is a copy xa set aside and did not finish deleting. Some files in it are not in "
+            f"{shared_shown}, differ from it, or are links, so xa does not delete it."
+        ),
+        "Check the folder, then delete it yourself:",
+        os.path.abspath(path),
     )
 
 
@@ -525,8 +622,7 @@ class TextDoc:
 def decode_for_display(data: bytes | None) -> str:
     if data is None:
         return ""
-    if data.startswith(codecs.BOM_UTF8):
-        data = data[len(codecs.BOM_UTF8) :]
+    data = data.removeprefix(codecs.BOM_UTF8)
     return data.decode("utf-8", errors="replace")
 
 
@@ -572,17 +668,15 @@ def final_mode(current: int | None, bound: int | None, default: int | None = Non
     """Permissions for a file xa writes.
 
     current: the existing file's mode (None for a new file).
-    bound: an upper limit (POSIX: the .mcp.json mode for MCP outputs). A new
-    file takes it; an existing file keeps only the bits it had that bound also
-    allows, so a rewrite never widens access.
+    bound: an upper limit (POSIX: the .mcp.json mode for MCP outputs). The
+    result keeps only the bits that bound also allows: an existing file never
+    gets wider access, and a new file gets no more than the umask allows.
+    default: a new file's mode before the bound (default: from the umask).
     The owner can always write, so a failed attempt can be cleaned up.
     """
+    base = (_default_mode() if default is None else default) if current is None else current
     if bound is not None:
-        base = bound if current is None else current & bound
-    elif current is not None:
-        base = current
-    else:
-        base = _default_mode() if default is None else default
+        base &= bound
     return base | stat.S_IWUSR
 
 

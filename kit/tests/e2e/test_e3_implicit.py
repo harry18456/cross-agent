@@ -9,10 +9,9 @@ from __future__ import annotations
 
 import os
 
-import pytest
-
 import harness as h
 import pricing_project as proj
+import pytest
 
 pytestmark = [
     pytest.mark.e2e,

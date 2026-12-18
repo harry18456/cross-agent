@@ -2,13 +2,22 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 from pathlib import Path
 
 import pytest
 
 from xa import doctor, fsutil
 
-from .helpers import make_broken_link, make_link, make_skill, tree_snapshot, write
+from .helpers import (
+    NETWORK_PATHS,
+    guard_network,
+    make_broken_link,
+    make_link,
+    make_skill,
+    tree_snapshot,
+    write,
+)
 
 GITIGNORE = "/HANDOFF.md\n.claude/skills\n"
 
@@ -320,7 +329,9 @@ def test_global_sync_out_of_date_and_refused(home, project, run_xa):
     write(home / ".claude" / "rules" / "xa-shared.md", "# user owned\n")
     code, findings = run(run_xa, project)
     assert code == 0
-    assert "sync-out-of-date" in codes(findings)
+    # Round 4 addendum, item 7: the other targets do not exist; that is no stale copy.
+    assert "sync-out-of-date" not in codes(findings)
+    assert level_of(findings, "sync-target-missing") == "info"
     assert "sync-refused" in codes(findings)
 
 
@@ -536,7 +547,18 @@ def test_doctor_warns_about_leftover_copies(home, project, run_xa):
     _, findings = run(run_xa, project)
     leftovers = [f for f in findings if f["code"] == "xa-old-leftover"]
     assert len(leftovers) == 2
-    assert all(f["level"] == "warning" and "git add -A" in f["message"] for f in leftovers)
+    assert all(f["level"] == "warning" for f in leftovers)
+    assert sum("git add -A" in f["message"] for f in leftovers) == 1  # only the one in the repository
+    assert all(f["path"] and "rm -rf" not in f["fix"] for f in leftovers)
+    assert (project / ".claude" / ".skills.xa-old-1a2b3c4d").is_dir()  # doctor only reports
+
+
+def test_doctor_ignores_a_folder_with_a_crafted_leftover_name(home, project, run_xa):
+    # Round 4 addendum 2, S1.
+    good_project(project)
+    make_skill(project / ".claude" / ".$(echo X).xa-old-1a2b3c4d", "dup")
+    _, findings = run(run_xa, project, "--no-global")
+    assert "xa-old-leftover" not in codes(findings)
 
 
 
@@ -546,11 +568,12 @@ def test_doctor_asks_git_whether_entries_are_ignored(home, git_repo, run_xa):
     write(project / ".gitignore", "HANDOFF*\n.claude/\n")
     _, findings = run(run_xa, project, "--no-global")
     assert "gitignore-missing-entry" not in codes(findings)
+    # Round 4, item 2: a personal rule (.git/info/exclude) does not count; clones do not have it.
     write(project / ".gitignore", "")
     write(project / ".git" / "info" / "exclude", "/HANDOFF.md\n")
     _, findings = run(run_xa, project, "--no-global")
     missing = [f["message"] for f in findings if f["code"] == "gitignore-missing-entry"]
-    assert len(missing) == 1 and ".claude/skills" in missing[0]
+    assert len(missing) == 2 and "HANDOFF.md" in missing[0] and ".claude/skills" in missing[1]
 
 
 
@@ -653,3 +676,117 @@ def test_inline_import_with_tilde_starts_at_home(home, project, run_xa):
     _, findings = run(run_xa, project, "--no-global")
     imports = [f for f in findings if f["code"] == "agents-md-imports"]
     assert len(imports) == 1 and "@~/docs/guide.md" in imports[0]["message"]
+
+
+
+def test_doctor_reports_a_bang_rule_as_info(home, git_repo, run_xa):
+    # Round 4, item 2: an explicit ! rule is the user's choice; doctor reports it without asking to undo it.
+    project = good_project(git_repo)
+    write(project / ".gitignore", ".claude/skills\nHANDOFF.md\n!HANDOFF.md\n")
+    _, findings = run(run_xa, project, "--no-global")
+    assert "gitignore-missing-entry" not in codes(findings)
+    assert level_of(findings, "gitignore-entry-unignored") == "info"
+
+
+@pytest.mark.parametrize("mention", ["@docs", "@docs/", "@~/guides"])
+def test_inline_reference_to_a_folder_is_not_an_import(home, project, run_xa, mention):
+    # Round 4 addendum, item 4.
+    good_project(project)
+    write(project / "docs" / "style.md", "style\n")
+    write(home / "guides" / "b.md", "b\n")
+    write(project / "AGENTS.md", f"# R\nSee {mention} for details.\n")
+    _, findings = run(run_xa, project, "--no-global")
+    assert "agents-md-imports" not in codes(findings)
+
+
+
+@pytest.mark.parametrize(
+    ("rel", "command"),
+    [("HANDOFF.md", "git rm --cached HANDOFF.md"), (".claude/skills", "git rm -r --cached .claude/skills")],
+)
+def test_doctor_suggests_git_rm_cached_for_a_tracked_entry(home, git, git_repo, run_xa, rel, command):
+    # Round 4 addendum, item 1: the .gitignore line is there; git ignores it because the path is tracked.
+    project = good_project(git_repo)
+    write(project / "HANDOFF.md", "---\nstatus: done\n---\n")
+    subprocess.run([git, "-C", str(project), "add", "-f", "--", rel], check=True, capture_output=True)
+    _, findings = run(run_xa, project, "--no-global")
+    assert "gitignore-missing-entry" not in codes(findings)
+    tracked = [f for f in findings if f["code"] == "gitignore-entry-tracked"]
+    assert len(tracked) == 1 and tracked[0]["level"] == "warning"
+    assert rel in tracked[0]["message"]
+    assert command in tracked[0]["fix"] and "stay" in tracked[0]["fix"]
+
+
+def test_doctor_explains_a_folder_only_rule_for_the_skills_link(home, git_repo, run_xa):
+    # Round 4 addendum, item 5.
+    project = good_project(git_repo)
+    write(project / ".gitignore", "/HANDOFF.md\n.claude/skills/\n")
+    _, findings = run(run_xa, project, "--no-global")
+    missing = [f["message"] for f in findings if f["code"] == "gitignore-missing-entry"]
+    assert len(missing) == 1 and ".claude/skills" in missing[0]
+    assert "ends in /" in missing[0] and "link" in missing[0]
+
+
+
+# --- review round 4 addendum, item 7, and addendum 2, S1 and S2 ----------------------------------
+
+
+def test_doctor_reports_a_missing_sync_target_as_info(home, project, run_xa):
+    good_project(project)
+    src = write(home / ".agents" / "instructions" / "shared.md", "shared\n")
+    assert run_xa("sync", "--only", "claude,codex")[0] == 0
+    _, findings = run(run_xa, project)
+    missing = {f["fix"]: f["level"] for f in findings if f["code"] == "sync-target-missing"}
+    assert missing == {
+        "Run `xa sync --only agy` if you use agy.": "info",
+        "Run `xa sync --only copilot` if you use Copilot CLI.": "info",
+    }
+    assert "sync-out-of-date" not in codes(findings)
+    write(src, "changed\n")
+    _, findings = run(run_xa, project)
+    stale = [f for f in findings if f["code"] == "sync-out-of-date"]
+    assert len(stale) == 2 and {f["level"] for f in stale} == {"warning"}
+    # Plain `xa sync` would also create the two files the user never had.
+    assert {f["fix"] for f in stale} == {"Run `xa sync --only claude,codex`."}
+
+
+@pytest.mark.parametrize(
+    "name", ["a$(echo X).md", "a`x`.md", "a;b.md", "a&b.md", "a%PATH%.md", "a!b.md", "a'b.md", "a(b).md", "a^b.md"]
+)
+def test_doctor_prints_no_runnable_sync_command_for_an_unsafe_source_path(home, project, tmp_path, run_xa, name):
+    good_project(project)
+    src = write(tmp_path / "src" / name, "shared\n")
+    assert run_xa("sync", "--source", src)[0] == 0
+    write(src, "changed\n")
+    _, findings = run(run_xa, project)
+    stale = [f for f in findings if f["code"] == "sync-out-of-date"]
+    assert stale and all(name not in f["fix"] and "--source" in f["fix"] for f in stale)
+    assert {f["path"] for f in stale} == {src.as_posix()}
+    src.unlink()
+    _, findings = run(run_xa, project)
+    gone = next(f for f in findings if f["code"] == "sync-source-missing")
+    assert name not in gone["fix"] and gone["path"] == src.as_posix()
+
+
+@pytest.mark.parametrize("target", NETWORK_PATHS)
+def test_doctor_never_opens_a_network_path_from_agents_md(home, project, run_xa, monkeypatch, target):
+    good_project(project)
+    write(project / "AGENTS.md", f"# R\nRead @{target} first.\n")
+    seen = guard_network(monkeypatch)
+    _, findings = run(run_xa, project, "--no-global")
+    assert seen == []
+    hits = [f for f in findings if f["code"] == "agents-md-network-path"]
+    assert len(hits) == 1 and hits[0]["level"] == "warning"
+    assert "did not check" in hits[0]["message"] and "line 2" in hits[0]["message"]
+
+
+def test_doctor_never_opens_a_network_source_named_in_a_target(home, project, run_xa, monkeypatch):
+    from xa import sync
+
+    good_project(project)
+    write(home / ".claude" / "rules" / "xa-shared.md", sync.header_line("//attacker/share/shared.md") + "\n\nshared\n")
+    seen = guard_network(monkeypatch)
+    _, findings = run(run_xa, project)
+    assert seen == []
+    hits = [f for f in findings if f["code"] == "sync-source-network"]
+    assert len(hits) == 1 and "did not check" in hits[0]["message"]

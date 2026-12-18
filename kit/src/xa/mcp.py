@@ -31,10 +31,10 @@ from xa.fsutil import (
     rel_display,
     to_newline,
 )
-from xa.homes import refuse_home_project
+from xa.homes import UserDirs, refuse_home_project
 from xa.masking import mask_json, mask_toml
 from xa.output import say
-from xa.targets import TargetPlan, process_targets, read_target
+from xa.targets import HIDDEN_LINE, TargetPlan, process_targets, read_target
 
 SOURCE_NAME = ".mcp.json"
 CODEX_REL = Path(".codex") / "config.toml"
@@ -47,15 +47,13 @@ REMOTE_KEYS: tuple[str, ...] = ("url", "headers")
 SECRET_KEYS = ("env", "headers")
 CODEX_KEY = {"command": "command", "args": "args", "env": "env", "url": "url", "headers": "http_headers"}
 AGY_KEY = {"command": "command", "args": "args", "env": "env", "url": "serverUrl", "headers": "headers"}
-# What the tools still need to call these servers in headless runs (tested in E5).
-# Facts only: xa never changes the tools' own settings.
-HEADLESS_NOTES = (
-    "note: Codex reads .codex/config.toml only in a trusted project: {trust}",
-    "note: codex exec also refuses MCP tool calls that are not approved; each tool needs "
-    'mcp_servers.<server>.tools.<tool>.approval_mode = "approve".',
-    "note: agy in headless mode needs mcp(<server>/<tool>) in its allow list.",
-    "note: claude -p needs no approval; interactive Claude Code asks the first time.",
-)
+# What the tools still need to call these servers in headless runs (tested in
+# E5 and with Codex 0.178). Facts only: xa never changes the tools' own settings.
+INDENT = " " * len("note: ")
+APPROVAL_TABLE = ("[mcp_servers.<server>.tools.<tool>]", 'approval_mode = "approve"')
+AGY_NOTE = "note: agy in headless mode needs mcp(<server>/<tool>) in its allow list."
+CLAUDE_NOTE = "note: claude -p needs no approval; interactive Claude Code asks the first time."
+
 OUTPUT_NAMES = f"{CODEX_REL.as_posix()} and {AGY_REL.as_posix()}"
 
 
@@ -67,7 +65,6 @@ def _is_end(line: str) -> bool:
     return line.startswith("# <<< xa:mcp")
 
 
-OUTSIDE_LINE = "# (a line outside the xa block; not shown)"
 
 
 def mask_codex(text: str) -> str:
@@ -86,7 +83,7 @@ def mask_codex(text: str) -> str:
             out.append(raw)
             inside = not _is_end(line)
         else:
-            out.append(OUTSIDE_LINE + raw[len(line) :] if line.strip() else raw)
+            out.append(HIDDEN_LINE + raw[len(line) :] if line.strip() else raw)
     return mask_toml("\n".join(out))
 
 
@@ -101,6 +98,7 @@ class Server:
 class Source:
     servers: list[Server]
     warnings: list[str] = field(default_factory=list)
+    skipped: list[str] = field(default_factory=list)  # servers xa does not write (SSE and others)
     literal: bool = False  # some env or headers value has no ${...}
     mode: int | None = None  # .mcp.json permissions, copied to the outputs on POSIX
 
@@ -183,9 +181,11 @@ def load_source(project: Path) -> Source:
         kind_type = cfg.get("type")
         if kind_type == "sse":
             source.warnings.append(f"server {name}: SSE is not supported by Codex or agy; skipped")
+            source.skipped.append(name)
             continue
         if kind_type not in (None, "stdio", "local", "http"):
             source.warnings.append(f"server {name}: type {kind_type!r} is not supported by Codex or agy; skipped")
+            source.skipped.append(name)
             continue
         if "url" in cfg or kind_type == "http":
             kind, keys = "remote", REMOTE_KEYS
@@ -224,18 +224,29 @@ def load_source(project: Path) -> Source:
     return source
 
 
-def _check_gitignore(project: Path, source: Source) -> None:
-    """Do not copy literal values out of a .mcp.json that git ignores into files git keeps."""
-    if not source.literal or not gitignore.is_ignored(project, SOURCE_NAME):
+def _check_gitignore(project: Path) -> None:
+    """A .mcp.json that git ignores may hold secrets anywhere; its copies must be ignored too.
+
+    Whatever the values: a secret can sit in env, headers, args or url, and the
+    outputs copy every value.
+    """
+    if not gitignore.is_ignored(project, SOURCE_NAME):
         return
-    missing = [rel.as_posix() for rel in OUTPUTS if not gitignore.is_ignored(project, rel.as_posix())]
-    if missing:
-        raise XaError(
-            f"git ignores {SOURCE_NAME}, and {SOURCE_NAME} has env or headers values without ${{...}}. "
-            f"xa would copy them into files that git does not ignore. Add these lines to .gitignore, "
-            f"then run xa mcp again:",
-            details=missing,
-        )
+    exposed = [rel.as_posix() for rel in OUTPUTS if not gitignore.is_ignored(project, rel.as_posix())]
+    if not exposed:
+        return
+    tracked = [rel for rel in exposed if gitignore.is_tracked_despite_rule(project, rel)]
+    add = [rel for rel in exposed if rel not in tracked]
+    steps = [
+        *(["add these lines to .gitignore"] if add else []),
+        *(["stop tracking these files with git rm --cached (the files on disk stay)"] if tracked else []),
+    ]
+    raise XaError(
+        f"git ignores {SOURCE_NAME}, so it may hold secrets, and xa copies every value of it (env, headers, "
+        f"args, url) into {OUTPUT_NAMES}. To keep the copies out of git too, {' and '.join(steps)}, "
+        f"then run xa mcp again:",
+        details=[*add, *(gitignore.untrack_command(project, rel) for rel in tracked)],
+    )
 
 
 # --- rendering ---------------------------------------------------------------------------
@@ -278,6 +289,77 @@ def render_agy(servers: list[Server]) -> str:
 
 # --- planning ------------------------------------------------------------------------------
 
+TOOLS = "tools"  # [mcp_servers.<server>.tools.<tool>]: Codex's per-tool settings, such as approval_mode
+
+
+def _allowed_only(name: str) -> str:
+    return f'only [mcp_servers."{name}".tools.<tool>] tables may be outside the xa block for a server xa writes'
+
+
+def _has_table_array(value: object) -> bool:
+    if isinstance(value, list):
+        return any(isinstance(item, dict) or _has_table_array(item) for item in value)
+    if isinstance(value, dict):
+        return any(_has_table_array(item) for item in value.values())
+    return False
+
+
+def _block_servers(text: str) -> set[str]:
+    """The servers in an existing xa block (empty when it cannot be read)."""
+    try:
+        data = tomllib.loads(text)
+    except (tomllib.TOMLDecodeError, RecursionError):
+        return set()
+    servers = data.get("mcp_servers")
+    return set(servers) if isinstance(servers, dict) else set()
+
+
+def _check_outside(
+    outside: dict[str, Any], source: Source, before: set[str]
+) -> tuple[dict[str, dict[str, Any]], str | None]:
+    """Check what the rest of config.toml sets for MCP servers.
+
+    For a server xa writes, only [mcp_servers.<server>.tools.<tool>] tables are
+    allowed there (tool approvals). A server xa wrote before (in the existing
+    block) and no longer writes must not keep such tables: Codex fails to load
+    a server that has tools and no command or url (tested with Codex 0.178).
+    Returns (the tools settings per server, None) or ({}, why the file is refused).
+    """
+    taken = outside.get("mcp_servers")
+    if not isinstance(taken, dict):
+        return {}, None
+    writes = {server.name for server in source.servers}
+    tools: dict[str, dict[str, Any]] = {}
+    for name, value in taken.items():
+        if name in writes:
+            if not isinstance(value, dict):
+                return {}, f'[[mcp_servers."{name}"]] is an array of tables; {_allowed_only(name)}'
+            other = sorted(key for key in value if key != TOOLS)
+            if other:
+                return {}, (
+                    f'[mcp_servers."{name}"] is also set outside the xa block ({", ".join(other)}); only '
+                    f'[mcp_servers."{name}".tools.<tool>] tables may be there. Move the rest into .mcp.json, '
+                    f"remove it, or rename the server in .mcp.json"
+                )
+            settings = value.get(TOOLS)
+            if settings is None:
+                continue
+            if (
+                not isinstance(settings, dict)
+                or not all(isinstance(item, dict) for item in settings.values())
+                or _has_table_array(settings)
+            ):
+                return {}, f"[mcp_servers.\"{name}\".tools] holds arrays or plain values; {_allowed_only(name)}"
+            tools[name] = settings
+        elif name in before and isinstance(value, dict) and TOOLS in value and not {"command", "url"} & set(value):
+            why = "xa skips it" if name in source.skipped else "it is not in .mcp.json"
+            return {}, (
+                f'[mcp_servers."{name}".tools] tables are outside the xa block, but xa no longer writes server '
+                f"{name} ({why}). Codex fails to load a server that has tools and no command or url. Delete "
+                f"those tables, or keep {name} in .mcp.json"
+            )
+    return tools, None
+
 
 def _plan_codex(project: Path, source: Source) -> TargetPlan:
     # xa changes only its own block: a diff without context lines shows nothing else.
@@ -287,6 +369,8 @@ def _plan_codex(project: Path, source: Source) -> TargetPlan:
         return tp
     servers = source.servers
     block = render_codex_block(servers)
+    outside_data: dict[str, Any] = {}
+    tools: dict[str, dict[str, Any]] = {}
     if doc is None:
         text = block + "\n"
     else:
@@ -304,13 +388,10 @@ def _plan_codex(project: Path, source: Source) -> TargetPlan:
         except RecursionError:
             tp.refused = "the existing file is nested too deeply to read"
             return tp
-        taken = outside_data.get("mcp_servers")
-        clash = [s.name for s in servers if isinstance(taken, dict) and s.name in taken]
-        if clash:
-            tp.refused = (
-                f"[mcp_servers] {', '.join(clash)} already defined outside the xa block; "
-                f"remove those tables or rename the servers in .mcp.json"
-            )
+        before = set() if span is None else _block_servers(doc.text[span.start : span.end])
+        tools, problem = _check_outside(outside_data, source, before)
+        if problem is not None:
+            tp.refused = problem
             return tp
         block = to_newline(block, doc.newline)
         text = append_block(doc.text, block, doc.newline) if span is None else replace_block(doc.text, span, block)
@@ -318,10 +399,17 @@ def _plan_codex(project: Path, source: Source) -> TargetPlan:
         parsed = tomllib.loads(text)
     except (tomllib.TOMLDecodeError, RecursionError) as exc:
         tp.refused = f"the result would not be valid TOML ({exc})"
+        taken = outside_data.get("mcp_servers")
+        written = [s.name for s in servers if isinstance(taken, dict) and s.name in taken]
+        if written:
+            tp.refused += f"; {_allowed_only(written[0])}"
         return tp
     got = parsed.get("mcp_servers", {})
     for server in servers:
-        if got.get(server.name) != {CODEX_KEY[k]: v for k, v in server.fields}:
+        expected: dict[str, object] = {CODEX_KEY[k]: v for k, v in server.fields}
+        if server.name in tools:
+            expected[TOOLS] = tools[server.name]
+        if got.get(server.name) != expected:
             tp.refused = (
                 f'[mcp_servers."{server.name}"] would not match .mcp.json: content right after '
                 f"the xa block joins the last generated table; move it above the block"
@@ -377,7 +465,7 @@ def plan_mcp(project: Path, prune: bool = False) -> McpPlan:
     for rel in OUTPUTS:
         ensure_within(project / rel, project, resolve=True)
     source = load_source(project)
-    _check_gitignore(project, source)
+    _check_gitignore(project)
     targets = [_plan_codex(project, source), _plan_agy(project, source, prune)]
     return McpPlan(targets=targets, warnings=source.warnings)
 
@@ -397,21 +485,44 @@ def check_problems(project: Path) -> list[str]:
     return problems
 
 
-def codex_trust_setting(project: Path) -> str:
-    """The Codex setting that trusts project, as one line of TOML.
+def toml_key(text: str) -> str:
+    """text as a quoted TOML key: a literal string ('...', no escapes) when it can be one."""
+    if "'" in text or any((ord(c) < 0x20 and c != "\t") or c == "\x7f" for c in text):
+        return toml_str(text)
+    return f"'{text}'"
 
-    The path must be spelled as Codex sees the working folder: on Windows an
-    upper-case drive letter and backslashes (each written as \\\\ in the string).
+
+def codex_trust_table(project: Path) -> list[str]:
+    """The Codex config.toml table that trusts project.
+
+    A table, not an inline `projects = {...}`: Codex writes its own
+    [projects.'...'] tables, and an inline table next to them breaks the file.
+    The path is spelled as Codex sees the working folder: on Windows an
+    upper-case drive letter and backslashes.
     """
     path = os.path.abspath(project)
     drive, rest = os.path.splitdrive(path)
     if len(drive) == 2 and drive[1] == ":":
         path = drive.upper() + rest
-    return f'projects = {{ {json.dumps(path, ensure_ascii=False)} = {{ trust_level = "trusted" }} }}'
+    return [f"[projects.{toml_key(path)}]", 'trust_level = "trusted"']
 
 
-def headless_notes(project: Path) -> list[str]:
-    return [line.format(trust=codex_trust_setting(project)) for line in HEADLESS_NOTES]
+def headless_notes(project: Path, dirs: UserDirs) -> list[str]:
+    config = home_display(dirs.codex / "config.toml", dirs.home)
+    return [
+        (
+            "note: Codex reads .codex/config.toml only in a trusted project. If this project is not trusted yet, "
+            f"add to {config}:"
+        ),
+        *(INDENT + line for line in codex_trust_table(project)),
+        (
+            "note: codex exec also refuses MCP tool calls that are not approved. Approve each tool in "
+            ".codex/config.toml, outside the xa block:"
+        ),
+        *(INDENT + line for line in APPROVAL_TABLE),
+        AGY_NOTE,
+        CLAUDE_NOTE,
+    ]
 
 
 def run_mcp(
@@ -421,6 +532,7 @@ def run_mcp(
     dry_run: bool = False,
     prune: bool = False,
     show_secrets: bool = False,
+    dirs: UserDirs | None = None,
 ) -> int:
     if not project.is_dir():
         raise XaError(f"project folder {project.as_posix()} not found")
@@ -438,5 +550,5 @@ def run_mcp(
     failed = process_targets(
         plan.targets, scope, show, show_backup, dry_run=dry_run, check=check, show_secrets=show_secrets
     )
-    say(*headless_notes(project))
+    say(*headless_notes(project, dirs or UserDirs.for_home(home)))
     return 1 if failed else 0

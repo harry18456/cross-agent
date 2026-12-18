@@ -23,6 +23,7 @@ GIT_ENV = (
     "GIT_CONFIG_COUNT",
 )
 REAL_GIT_CHECK_IGNORE = gitignore.git_check_ignore
+REAL_GIT_DECIDING_RULE = gitignore.git_deciding_rule
 
 
 @pytest.fixture(autouse=True)
@@ -44,6 +45,7 @@ def isolated_home(tmp_path, monkeypatch) -> Path:
     # By default xa reads .gitignore itself (the fallback); tests that need git
     # itself use the `git` fixture.
     monkeypatch.setattr(gitignore, "git_check_ignore", lambda project, rel: None)
+    monkeypatch.setattr(gitignore, "git_deciding_rule", lambda project, rel: (False, None))
     return home
 
 
@@ -97,6 +99,7 @@ def git(monkeypatch) -> str:
     if path is None:
         pytest.skip("git is not on PATH")
     monkeypatch.setattr(gitignore, "git_check_ignore", REAL_GIT_CHECK_IGNORE)
+    monkeypatch.setattr(gitignore, "git_deciding_rule", REAL_GIT_DECIDING_RULE)
     return path
 
 

@@ -12,11 +12,26 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from xa.fsutil import Scope, TextDoc, XaError, is_within, parent_problem, replace_problem
+from xa.fsutil import (
+    Scope,
+    TextDoc,
+    XaError,
+    is_within,
+    parent_problem,
+    replace_problem,
+)
 from xa.output import say
 from xa.report import render_diff
 
-SECRET_NOTE = "note: env and headers values are shown as ***; add --show-secrets to see them"
+SECRET_NOTE = (
+    "note: values that may be secrets are shown as *** (env and headers values, URL passwords and query "
+    "values, args after key or token flags); add --show-secrets to see them"
+)
+HIDDEN_LINE = "# (a line outside the xa block; not shown)"
+HIDDEN_NOTE = (
+    "note: lines outside the xa block are not shown, since they are yours and may hold secrets; "
+    "add --show-secrets to see them"
+)
 
 
 @dataclass
@@ -31,6 +46,7 @@ class TargetPlan:
     mask: Callable[[str], str] | None = None  # hides secrets in printed diffs
     file_mode: int | None = None  # permissions for the written file (None: keep or default)
     diff_context: int = 3  # unchanged lines around each change in printed diffs
+    empties_link: bool = False  # the update empties a file through the user's symlink
 
     @property
     def action(self) -> str:
@@ -83,6 +99,14 @@ _DETAIL_DONE = {"replace": "replaced", "prune": "pruned"}
 _DETAIL_WOULD = {"replace": "would replace", "prune": "would prune"}
 
 
+def _verb(tp: TargetPlan, action: str, remove: bool, verbs: dict[str, str], emptied: str, removed: str) -> str:
+    if action == "update" and tp.empties_link:
+        return emptied
+    if action == "update" and remove:
+        return removed
+    return verbs[action]
+
+
 def _current(path: Path) -> bytes | None:
     return path.read_bytes() if os.path.lexists(path) else None
 
@@ -105,7 +129,13 @@ def _diff_lines(tp: TargetPlan, shown: str, show_secrets: bool) -> list[str]:
     if tp.mask is None or show_secrets:
         return lines
     masked = render_diff(tp.old, tp.new, shown, tp.mask, context=tp.diff_context)
-    return [*masked, SECRET_NOTE] if masked != lines else masked
+    if masked == lines:
+        return masked
+    body = masked[2:]  # after the ---/+++ lines
+    notes = [SECRET_NOTE] if any("***" in line for line in body) else []
+    if any(HIDDEN_LINE in line for line in body):
+        notes.append(HIDDEN_NOTE)
+    return [*masked, *notes]
 
 
 def process_targets(
@@ -130,7 +160,7 @@ def process_targets(
         elif check or dry_run:
             stale = action != "unchanged"
             failed = failed or (check and stale)
-            verb = "would remove the xa block" if remove and action == "update" else _WOULD[action]
+            verb = _verb(tp, action, remove, _WOULD, "would empty it (keep the symlink)", "would remove the xa block")
             prefix = "out of date, " if check and stale else ""
             say(f"{tp.name:<8} {shown}: {prefix}{verb}")
             say(*(f"  {_DETAIL_WOULD[kind]}: {name}" for kind, name in tp.details))
@@ -148,7 +178,7 @@ def process_targets(
                 failed = True
                 say(f"{tp.name:<8} {shown}: failed: {_reason(exc)}")
             else:
-                verb = "removed the xa block" if remove and action == "update" else _DONE[action]
+                verb = _verb(tp, action, remove, _DONE, "emptied (kept the symlink)", "removed the xa block")
                 note = f" (backup: {show_backup(saved)})" if saved else ""
                 say(f"{tp.name:<8} {shown}: {verb}{note}")
                 say(*(f"  {_DETAIL_DONE[kind]}: {name}" for kind, name in tp.details))

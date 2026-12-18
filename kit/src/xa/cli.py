@@ -131,6 +131,7 @@ def _dispatch(args: argparse.Namespace, dirs: UserDirs) -> int:
         dry_run=args.dry_run,
         prune=args.prune,
         show_secrets=args.show_secrets,
+        dirs=dirs,
     )
 
 

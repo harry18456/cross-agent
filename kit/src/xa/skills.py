@@ -12,11 +12,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from xa.fsutil import (
-    LEFTOVER_MARK,
     LINK_WORD,
+    UNSAFE_NAME_NOTE,
     Backup,
     Scope,
     XaError,
+    command_with,
     create_dir_link,
     ensure_within,
     entry_state,
@@ -24,7 +25,8 @@ from xa.fsutil import (
     home_display,
     is_cross_volume,
     is_link,
-    leftover_notice,
+    leftover_note,
+    leftover_original,
     link_kind,
     move_dir,
     points_to,
@@ -134,12 +136,10 @@ def scan(dirs: UserDirs) -> Scan:
                 )
         if not root.is_dir():
             continue
-        for leftover in find_leftovers(root):
-            original = leftover.name[1 : leftover.name.rindex(LEFTOVER_MARK)]
-            message, fix = leftover_notice(
-                leftover, home_display(leftover, home), home_display(home / AGENTS_DIR / original, home)
-            )
-            findings.append(Finding("warning", "xa-old-leftover", message, fix))
+        # Only `xa skills share` sets folders aside, and only in ~/.claude/skills.
+        for leftover in find_leftovers(root) if rel == CLAUDE_DIR else []:
+            message, fix, alone = _leftover_note(home, leftover, leftover_original(leftover.name) or "")
+            findings.append(Finding("warning", "xa-old-leftover", message, fix, alone))
         with os.scandir(root) as it:
             names = sorted(e.name for e in it)
         for name in names:
@@ -199,7 +199,7 @@ def _findings(home: Path, instances: list[Instance]) -> list[Finding]:
                     "info",
                     "skill-not-in-claude",
                     f"Skill {name} is in ~/.agents/skills, but Claude Code reads only ~/.claude/skills.",
-                    f"Run `xa skills link {name}`.",
+                    *_fix("xa skills link", name),
                 )
             )
         if AGENTS_DIR in dirs:
@@ -319,6 +319,21 @@ def _print_plan(steps: list[str]) -> None:
     say(*(f"would {step}" for step in steps))
 
 
+def _suggest(command: str, name: str) -> tuple[str, str, list[str]]:
+    """(`command name` for a message, a note to end it with, detail lines).
+
+    A name with characters a shell acts on goes on its own line, not into the command.
+    """
+    text, alone = command_with(command, name)
+    return f"`{text}`", (f" {UNSAFE_NAME_NOTE}" if alone else ""), ([alone] if alone else [])
+
+
+def _fix(command: str, name: str) -> tuple[str, str]:
+    """(fix, path) for a Finding that suggests `command name`."""
+    text, alone = command_with(command, name)
+    return f"Run `{text}`." + (f" {UNSAFE_NAME_NOTE}" if alone else ""), alone
+
+
 def _reason(exc: Exception) -> str:
     return exc.oneline() if isinstance(exc, XaError) else str(exc)
 
@@ -353,9 +368,11 @@ def share(home: Path, name: str, dry_run: bool = False) -> int:
     else:
         mode = "move"
         if not same_volume(src, _nearest_existing(dst.parent)):
+            run, note, alone = _suggest("xa skills link", name)
             raise XaError(
                 f"{s_src} and {s_dst} are on different volumes; xa moves folders only within one volume. "
-                f"Move it by hand, then run `xa skills link {name}`."
+                f"Move it by hand, then run {run}.{note}",
+                details=alone,
             )
 
     if mode == "move":
@@ -365,6 +382,7 @@ def share(home: Path, name: str, dry_run: bool = False) -> int:
     steps.append(f"create {LINK_WORD} {s_src} -> {s_dst}")
     if dry_run:
         _print_plan(steps)
+        _tidy_leftovers(home, name, dry_run)
         return 0
 
     scope = Scope.for_home(home, Backup(home))
@@ -375,6 +393,7 @@ def share(home: Path, name: str, dry_run: bool = False) -> int:
     if not (src / "SKILL.md").is_file():
         raise XaError(f"created {s_src}, but SKILL.md is not readable through it; backup: {saved}", 1)
     say(f"shared {name}: {s_dst} is the real folder; {s_src} is a {LINK_WORD} to it")
+    _tidy_leftovers(home, name, dry_run)
     return 0
 
 
@@ -394,11 +413,13 @@ def _share_move(scope: Scope, home: Path, name: str, src: Path, dst: Path) -> st
         try:
             move_dir(dst, src, exit_code=1)
         except (OSError, XaError) as undo:
+            run, note, alone = _suggest("xa skills link", name)
             raise XaError(
                 f"could not create the {LINK_WORD} {s_src} -> {s_dst} ({exc}), and moving the skill back failed "
                 f"({_reason(undo)}). The skill is now in {s_dst}; {s_src} is gone. To restore it, move {s_dst} "
-                f"back to {s_src}, or run `xa skills link {name}` to finish sharing it. A copy is in {saved}.",
+                f"back to {s_src}, or run {run} to finish sharing it. A copy is in {saved}.{note}",
                 1,
+                details=alone,
             ) from exc
         raise XaError(
             f"could not create the {LINK_WORD} ({exc}); moved {s_dst} back to {s_src} (backup: {saved})", 1
@@ -441,11 +462,13 @@ def _share_dedupe(scope: Scope, home: Path, name: str, src: Path, dst: Path) -> 
         try:
             rename_path(where, src)
         except OSError as undo:
+            run, note, alone = _suggest("xa skills link", name)
             raise XaError(
                 f"could not create the {LINK_WORD} {s_src} -> {s_dst} ({exc}), and moving the Claude copy back "
                 f"failed ({undo}). The Claude copy is now in {s_where}; {s_src} is gone. To restore it, move "
-                f"{s_where} back to {s_src}, or run `xa skills link {name}` ({s_dst} has the same content).",
+                f"{s_where} back to {s_src}, or run {run} ({s_dst} has the same content).{note}",
                 1,
+                details=alone,
             ) from exc
         raise XaError(f"could not create the {LINK_WORD} {s_src} -> {s_dst} ({exc}); moved {s_src} back", 1) from exc
     say(f"created {LINK_WORD} {s_src} -> {s_dst}")
@@ -454,19 +477,55 @@ def _share_dedupe(scope: Scope, home: Path, name: str, src: Path, dst: Path) -> 
     return _delete_aside(scope, home, where, src, s_dst)
 
 
+def _leftover_note(home: Path, leftover: Path, name: str) -> tuple[str, str, str]:
+    """leftover_note for a Claude copy of skill name set aside in ~/.claude/skills."""
+    shared = home / AGENTS_DIR / name
+    return leftover_note(
+        leftover, home_display(leftover, home), shared, home_display(shared, home), f"xa skills link {name}"
+    )
+
+
+def _tidy_leftovers(home: Path, name: str, dry_run: bool) -> None:
+    """Delete name's leftovers whose every file is also in ~/.agents/skills (backed up first); warn about the rest."""
+    for leftover in find_leftovers(home / CLAUDE_DIR, name):
+        shown, s_shared = home_display(leftover, home), home_display(home / AGENTS_DIR / name, home)
+        message, fix, alone = _leftover_note(home, leftover, name)
+        if alone:
+            say(f"warning: {message} {fix}", f"  {alone}")
+        elif dry_run:
+            say(f"would remove {shown}, a copy xa set aside earlier (every file in it is also in {s_shared})")
+        else:
+            try:
+                saved = Scope.for_home(home, Backup(home)).save(leftover, as_path=home / CLAUDE_DIR / name)
+                remove_set_aside(leftover)
+            except (OSError, XaError) as exc:
+                raise XaError(
+                    f"could not delete {shown} ({_reason(exc)}). Check the folder, then delete it yourself:",
+                    1,
+                    details=[os.path.abspath(leftover)],
+                ) from exc
+            say(
+                f"removed {shown}, a copy xa set aside earlier (every file in it is also in {s_shared}; "
+                f"backup: {home_display(saved, home)})"
+            )
+
+
 def _delete_aside(scope: Scope, home: Path, aside: Path, src: Path, s_dst: str) -> str:
     """Back up the set-aside copy, then delete it (SKILL.md first)."""
     s_aside = home_display(aside, home)
-    message, fix = leftover_notice(aside, s_aside, s_dst)
     try:
         saved = home_display(scope.save(aside, as_path=src), home)
         remove_set_aside(aside)
     except KeyboardInterrupt:
-        say(f"warning: interrupted. {message} {fix}", err=True)
+        message, fix, alone = _leftover_note(home, aside, src.name)
+        say(f"warning: interrupted. {message} {fix}", *([f"  {alone}"] if alone else []), err=True)
         raise
     except (OSError, XaError) as exc:
+        message, fix, alone = _leftover_note(home, aside, src.name)
         raise XaError(
-            f"the {LINK_WORD} is in place, but deleting {s_aside} failed ({_reason(exc)}). {message} {fix}", 1
+            f"the {LINK_WORD} is in place, but deleting {s_aside} failed ({_reason(exc)}). {message} {fix}",
+            1,
+            details=[alone] if alone else None,
         ) from exc
     say(f"backed up the Claude copy to {saved} and removed {s_aside}")
     return saved
@@ -504,11 +563,13 @@ def unshare(home: Path, name: str, dry_run: bool = False) -> int:
         try:
             create_dir_link(link_path, real)
         except OSError as undo:
+            run, note, alone = _suggest("xa skills link", name)
             raise XaError(
                 f"could not move {s_real} to {s_link} ({_reason(exc)}), and re-creating the {LINK_WORD} failed "
                 f"({undo}). The skill is still in {s_real}, but Claude Code does not see it now. To restore that, "
-                f"run `xa skills link {name}` (backup: {saved}).",
+                f"run {run} (backup: {saved}).{note}",
                 1,
+                details=alone,
             ) from exc
         raise XaError(
             f"could not move {s_real} back ({_reason(exc)}); the {LINK_WORD} was restored (backup: {saved})", 1
@@ -519,6 +580,12 @@ def unshare(home: Path, name: str, dry_run: bool = False) -> int:
 
 
 def link(home: Path, name: str, dry_run: bool = False) -> int:
+    code = _link(home, name, dry_run)
+    _tidy_leftovers(home, name, dry_run)  # the link is in place; a refusal raised before this
+    return code
+
+
+def _link(home: Path, name: str, dry_run: bool) -> int:
     link_path, real = _paths(home, name, "link")
     s_link, s_real = home_display(link_path, home), home_display(real, home)
     if is_link(real) or not real.is_dir() or not (real / "SKILL.md").is_file():
@@ -531,7 +598,8 @@ def link(home: Path, name: str, dry_run: bool = False) -> int:
         if _same_dir(link_path, real):
             say(f"{s_link} is already the same folder as {s_real} (directory link)")
             return 0
-        raise XaError(f"{s_link} is a real folder; run `xa skills share {name}` to merge it")
+        run, note, alone = _suggest("xa skills share", name)
+        raise XaError(f"{s_link} is a real folder; run {run} to merge it.{note}", details=alone)
     if state in ("wrong", "broken"):
         target = home_display(read_link_target(link_path), home)
         raise XaError(f"{s_link} is a {state} link to {target}; remove it (rmdir) first")

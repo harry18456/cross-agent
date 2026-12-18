@@ -804,10 +804,6 @@ def test_scope_with_extra_roots_still_refuses_other_places(home, tmp_path):
         scope.write(tmp_path / "elsewhere" / "x.md", b"x")
 
 
-def test_backup_has_no_unused_saved_list(home):
-    assert not hasattr(Backup(home, now=STAMP), "saved")
-
-
 def test_link_word_matches_the_platform():
     assert fsutil.LINK_WORD == ("junction" if os.name == "nt" else "symlink")
 
@@ -948,6 +944,20 @@ def test_remove_set_aside_deletes_every_skill_md_first(tmp_path, monkeypatch):
     assert "SKILL.md" not in order[2:]
 
 
+def test_remove_set_aside_deletes_skill_md_first_in_any_case(tmp_path, monkeypatch):
+    # Round 4 addendum 2, S6: on a case-insensitive disk, skill.md is the skill file too.
+    aside = tmp_path / ".skills.xa-old-1a2b3c4d"
+    write(aside / "a" / "skill.md", "---\nname: a\ndescription: d\n---\n")
+    write(aside / "a" / "ref.md", "r")
+    write(aside / "b" / "Skill.MD", "---\nname: b\ndescription: d\n---\n")
+    order = []
+    real = fsutil._unlink_file
+    monkeypatch.setattr(fsutil, "_unlink_file", lambda path: (order.append(Path(path).name), real(path)))
+    fsutil.remove_set_aside(aside)
+    assert not os.path.lexists(aside)
+    assert sorted(order[:2]) == ["Skill.MD", "skill.md"]
+
+
 def test_interrupted_set_aside_removal_leaves_no_skill_md(tmp_path, monkeypatch):
     aside = make_skill(tmp_path, ".demo.xa-old-1a2b3c4d", extra={"ref.md": "r"})
     real = fsutil._unlink_file
@@ -977,13 +987,23 @@ def test_find_leftovers_lists_only_folders_xa_set_aside(tmp_path):
     assert fsutil.find_leftovers(tmp_path / "missing") == []
 
 
-def test_leftover_notice_names_the_risk_and_the_fix(tmp_path):
+def test_leftover_note_lets_xa_delete_a_copy_of_shared_files(tmp_path):
+    # Round 4 addendum, item 3: xa finishes the job when every file is also shared.
+    shared = make_skill(tmp_path / "agents", "dup", extra={"ref.md": "r"}).parent
     path = tmp_path / ".skills.xa-old-1a2b3c4d"
-    message, fix = fsutil.leftover_notice(path, ".claude/.skills.xa-old-1a2b3c4d", ".agents/skills")
-    assert ".claude/.skills.xa-old-1a2b3c4d" in message
-    assert ".agents/skills" in message
-    assert "git add -A" in message
-    assert f'rm -rf "{path.as_posix()}"' in fix
+    make_skill(path, "dup", extra={"ref.md": "r"})
+    message, fix, alone = fsutil.leftover_note(path, ".claude/.skills.xa-old-1a2b3c4d", shared, ".agents/skills", "xa link")
+    assert ".claude/.skills.xa-old-1a2b3c4d" in message and ".agents/skills" in message
+    assert fix == "Run `xa link`: it deletes the folder." and alone == ""
+
+
+def test_leftover_note_never_prints_a_delete_command(tmp_path):
+    # Round 4 addendum 2, S1: a folder name could carry shell syntax; show the path on its own.
+    path = make_skill(tmp_path, ".skills.xa-old-1a2b3c4d").parent
+    message, fix, alone = fsutil.leftover_note(path, "x", tmp_path / "agents", ".agents/skills", "xa link")
+    assert "does not delete it" in message
+    assert fix == "Check the folder, then delete it yourself:" and alone == str(path)
+    assert _no_delete_command(message + fix)
 
 
 
@@ -997,11 +1017,27 @@ def test_leftover_notice_names_the_risk_and_the_fix(tmp_path):
         (None, 0o444, 0o644),  # ... and its owner can still write it
         (0o640, None, 0o640),  # no bound: keep the old mode
         (None, None, 0o644),  # no bound, new file: the default
+        (None, 0o777, 0o644),  # round 4 addendum 2, S5: a new file never gets more than the default
     ],
 )
 def test_final_mode_never_widens_permissions(current, bound, expected):
     # Item 8.
     assert fsutil.final_mode(current, bound, default=0o644) == expected
+
+
+def test_final_mode_applies_the_umask_to_a_new_file_with_a_bound(monkeypatch):
+    # Round 4 addendum 2, S5. Windows keeps only the read and write bits of a umask, so fake 022.
+    monkeypatch.setattr(fsutil.os, "umask", lambda mask: 0o022)
+    assert fsutil.final_mode(None, 0o777) == 0o644
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the Windows umask has no group or other bits")
+def test_final_mode_reads_the_real_umask():
+    old = os.umask(0o022)
+    try:
+        assert fsutil.final_mode(None, 0o777) == 0o644
+    finally:
+        os.umask(old)
 
 
 def test_atomic_write_narrows_an_existing_file_to_the_bound(tmp_path, monkeypatch):
@@ -1013,3 +1049,111 @@ def test_atomic_write_narrows_an_existing_file_to_the_bound(tmp_path, monkeypatc
     fsutil.atomic_write(path, b"new", mode=0o640)
     assert modes == [0o600]
     assert path.read_bytes() == b"new"
+
+
+def _no_delete_command(text: str) -> bool:
+    return "rm -rf" not in text and "rmdir" not in text and "Remove-Item" not in text
+
+
+
+# --- review round 4 addendum, item 3, and addendum 2, S1 ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("name", "original"),
+    [
+        (".skills.xa-old-1a2b3c4d", "skills"),
+        (".demo.xa-old-00ff00ff", "demo"),
+        (".skills.xa-old-1a2b3c4", None),  # set_aside always adds 8 hex digits
+        (".skills.xa-old-1A2B3C4D", None),
+        (".skills.xa-old-1a2b3c4d5", None),
+        (".$(echo X).xa-old-1a2b3c4d", None),
+        ('.a"b.xa-old-1a2b3c4d', None),
+        (".a;rm.xa-old-1a2b3c4d", None),
+        ("..xa-old-1a2b3c4d", None),
+        (".a/b.xa-old-1a2b3c4d", None),
+        ("skills.xa-old-1a2b3c4d", None),
+    ],
+)
+def test_leftover_original_accepts_only_names_set_aside_makes(name, original):
+    assert fsutil.leftover_original(name) == original
+
+
+def test_set_aside_names_are_leftover_names(tmp_path):
+    aside = fsutil.set_aside(make_skill(tmp_path, "demo"))
+    assert fsutil.leftover_original(aside.name) == "demo"
+
+
+def test_find_leftovers_skips_crafted_names(tmp_path):
+    (tmp_path / ".skills.xa-old-1a2b3c4d").mkdir()
+    (tmp_path / ".$(echo X).xa-old-1a2b3c4d").mkdir()
+    (tmp_path / ".demo.xa-old-1a2b3c4d").mkdir()
+    if os.name != "nt":
+        (tmp_path / '.a"b.xa-old-1a2b3c4d').mkdir()
+    assert [p.name for p in fsutil.find_leftovers(tmp_path)] == [".demo.xa-old-1a2b3c4d", ".skills.xa-old-1a2b3c4d"]
+    assert [p.name for p in fsutil.find_leftovers(tmp_path, "skills")] == [".skills.xa-old-1a2b3c4d"]
+
+
+def _leftover_and_shared(tmp_path):
+    shared = tmp_path / "shared"
+    make_skill(shared, "a", extra={"ref.md": "r", "sub/deep.md": "d"})
+    make_skill(shared, "b")
+    leftover = tmp_path / ".skills.xa-old-1a2b3c4d"
+    make_skill(leftover, "a", extra={"ref.md": "r", "sub/deep.md": "d"})
+    return leftover, shared
+
+
+def test_leftover_removable_compares_file_by_file(tmp_path):
+    leftover, shared = _leftover_and_shared(tmp_path)
+    assert fsutil.leftover_removable(leftover, shared)
+    (leftover / "a" / "SKILL.md").unlink()  # half deleted: still a copy
+    assert fsutil.leftover_removable(leftover, shared)
+    write(leftover / "a" / "ref.md", "changed")
+    assert not fsutil.leftover_removable(leftover, shared)
+
+
+def test_leftover_removable_needs_every_file_in_the_shared_folder(tmp_path):
+    leftover, shared = _leftover_and_shared(tmp_path)
+    write(leftover / "a" / "extra.md", "only here")
+    assert not fsutil.leftover_removable(leftover, shared)
+
+
+def test_leftover_removable_never_enters_a_link(tmp_path):
+    # If xa entered the link, outside/secret.md would match shared/a/lnk/secret.md.
+    leftover, shared = _leftover_and_shared(tmp_path)
+    write(tmp_path / "outside" / "secret.md", "s")
+    write(shared / "a" / "lnk" / "secret.md", "s")
+    make_link(leftover / "a" / "lnk", tmp_path / "outside")
+    assert not fsutil.leftover_removable(leftover, shared)
+    assert (tmp_path / "outside" / "secret.md").read_text() == "s"
+
+
+def test_leftover_removable_refuses_a_shared_folder_that_is_the_leftover(tmp_path):
+    leftover, _ = _leftover_and_shared(tmp_path)
+    alias = make_link(tmp_path / "alias", leftover)
+    assert not fsutil.leftover_removable(leftover, alias)
+
+
+def test_leftover_removable_refuses_a_link_and_unreadable_files(tmp_path, monkeypatch):
+    leftover, shared = _leftover_and_shared(tmp_path)
+    alias = make_link(tmp_path / ".alias.xa-old-1a2b3c4d", leftover)
+    assert not fsutil.leftover_removable(alias, shared)
+
+    def unreadable(*args, **kwargs):
+        raise PermissionError(13, "locked")
+
+    monkeypatch.setattr(fsutil.filecmp, "cmp", unreadable)
+    assert not fsutil.leftover_removable(leftover, shared)
+
+
+@pytest.mark.parametrize(
+    ("value", "command", "alone"),
+    [
+        ("demo", "xa skills link demo", ""),
+        ("a$(echo X)", "xa skills link <the name below>", "a$(echo X)"),
+        ("a;b", "xa skills link <the name below>", "a;b"),
+        ("a\nb", "xa skills link <the name below>", "a\nb"),
+    ],
+)
+def test_command_with_keeps_unsafe_values_out_of_the_command(value, command, alone):
+    assert fsutil.command_with("xa skills link", value) == (command, alone)

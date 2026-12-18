@@ -30,9 +30,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-import pytest
-
 import harness as h
+import pytest
 
 pytestmark = [
     pytest.mark.e2e,

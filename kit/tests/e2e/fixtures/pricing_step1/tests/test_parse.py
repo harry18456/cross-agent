@@ -1,7 +1,6 @@
 from decimal import Decimal
 
 import pytest
-
 from pricing import Line, OrderError, parse_order
 
 

@@ -32,10 +32,9 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-import pytest
-
 import harness as h
 import pricing_project as proj
+import pytest
 
 pytestmark = [
     pytest.mark.e2e,

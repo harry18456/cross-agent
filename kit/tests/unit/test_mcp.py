@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import codecs
-import dataclasses
 import json
 import os
 import stat
+import subprocess
 import tomllib
 from pathlib import Path
 
@@ -32,19 +32,17 @@ SERVERS = {
 
 BEGIN = "# >>> xa:mcp (generated from .mcp.json; edit that file, then run: xa mcp) >>>"
 END = "# <<< xa:mcp <<<"
-CODEX_BLOCK = "\n".join(
-    [
-        BEGIN,
-        '[mcp_servers."fs"]',
-        'command = "npx"',
-        'args = ["-y", "@modelcontextprotocol/server-filesystem", "."]',
-        'env = { "LOG" = "1" }',
-        "",
-        '[mcp_servers."remote"]',
-        'url = "https://mcp.example.com/mcp"',
-        'http_headers = { "Authorization" = "Bearer ${TOKEN}" }',
-        END,
-    ]
+CODEX_BLOCK = (
+    f"{BEGIN}\n"
+    '[mcp_servers."fs"]\n'
+    'command = "npx"\n'
+    'args = ["-y", "@modelcontextprotocol/server-filesystem", "."]\n'
+    'env = { "LOG" = "1" }\n'
+    "\n"
+    '[mcp_servers."remote"]\n'
+    'url = "https://mcp.example.com/mcp"\n'
+    'http_headers = { "Authorization" = "Bearer ${TOKEN}" }\n'
+    f"{END}"
 )
 AGY = {
     "mcpServers": {
@@ -102,7 +100,7 @@ def test_mcp_warns_about_sse_and_env_placeholders(home, project, source, run_xa)
 def test_mcp_second_run_is_a_no_op(home, project, source, run_xa):
     run_xa("mcp", project)
     before = tree_snapshot(project)
-    code, out, _ = run_xa("mcp", project)
+    code, _out, _ = run_xa("mcp", project)
     assert code == 0
     assert tree_snapshot(project) == before
     assert not backups(home).exists()
@@ -310,7 +308,7 @@ def test_mcp_check_exit_codes(home, project, source, run_xa):
 def test_mcp_rejects_bad_sources(home, project, run_xa, content):
     if content is not None:
         write(project / ".mcp.json", content)
-    code, _, err = run_xa("mcp", project)
+    code, _, _err = run_xa("mcp", project)
     assert code == 2
     assert not codex(project).exists()
     assert not agy(project).exists()
@@ -324,7 +322,7 @@ def test_mcp_refuses_paths_leaving_project(home, project, source, tmp_path, run_
     outside = tmp_path / "outside"
     outside.mkdir()
     make_link(project / ".codex", outside)
-    code, _, err = run_xa("mcp", project)
+    code, _, _err = run_xa("mcp", project)
     assert code == 2
     assert not (outside / "config.toml").exists()
     assert not agy(project).exists()
@@ -417,11 +415,24 @@ def test_mcp_runs_when_gitignore_covers_outputs_or_skips_mcp_json(home, project,
     assert run_xa("mcp", project)[0] == 0
 
 
-def test_mcp_with_only_placeholders_needs_no_gitignore_lines(home, project, run_xa):
-    servers = {"mcpServers": {"db": {"command": "db", "env": {"PASSWORD": "${DB_PASSWORD}"}}}}
-    write(project / ".mcp.json", json.dumps(servers))
+@pytest.mark.parametrize(
+    "server",
+    [
+        {"command": "db", "env": {"PASSWORD": "${DB_PASSWORD}"}},
+        {"command": "gh-mcp", "args": ["--api-key", "sk-123"]},
+        {"url": "https://mcp.example.com/mcp?token=sk-123"},
+    ],
+)
+def test_mcp_requires_ignored_outputs_whatever_the_values(home, project, tmp_path, run_xa, server):
+    # Round 4 addendum 2, S3: the outputs copy every value of .mcp.json, wherever a secret sits.
+    write(project / ".mcp.json", json.dumps({"mcpServers": {"s": server}}))
     write(project / ".gitignore", ".mcp.json\n")
-    assert run_xa("mcp", project)[0] == 0
+    before = tree_snapshot(tmp_path)
+    code, _, err = run_xa("mcp", project)
+    assert code == 2
+    assert "every value" in err
+    assert "  .codex/config.toml" in err and "  .agents/mcp_config.json" in err
+    assert tree_snapshot(tmp_path) == before
 
 
 def test_mcp_outputs_copy_mcp_json_permissions_on_posix(home, project, source, monkeypatch):
@@ -527,10 +538,6 @@ def test_mcp_refuses_deeply_nested_existing_files(home, project, source, run_xa,
     code, out, _ = run_xa("mcp", project)
     assert code == 1
     assert "refused" in out
-
-
-def test_mcp_plan_has_no_unused_project_field():
-    assert "project" not in {f.name for f in dataclasses.fields(mcp.McpPlan)}
 
 
 def test_mcp_target_failure_is_reported_and_the_other_target_is_written(home, project, source, run_xa, monkeypatch):
@@ -644,48 +651,231 @@ def test_mcp_secret_check_without_git_counts_parent_folders_and_negation(home, p
 # --- item 16: what headless runs still need (E5) -------------------------------------------------
 
 
+def _codex_path(project: Path) -> str:
+    """The project folder as Codex sees it (Windows: upper-case drive letter, backslashes)."""
+    path = os.path.abspath(project)
+    return path[0].upper() + path[1:] if os.name == "nt" else path
+
+
+def _notes(out: str) -> list[str]:
+    lines = out.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith("note: Codex reads"))
+    return lines[start:]
+
+
 @pytest.mark.parametrize("extra", [(), ("--dry-run",), ("--check",)])
 def test_mcp_ends_with_what_headless_runs_need(home, project, source, run_xa, extra):
+    # Round 3, item 16, and round 4, item 3: the trust and approval settings as tables, and where they go.
     _, out, _ = run_xa("mcp", project, *extra)
-    lines = out.splitlines()
-    tail = lines[-4:]
-    assert all(line.startswith("note: ") for line in tail)
-    codex_trust, codex_approval, agy_allow, claude = tail
-    assert "Codex reads .codex/config.toml only in a trusted project" in codex_trust
-    assert mcp.codex_trust_setting(project) in codex_trust
-    assert "codex exec" in codex_approval
-    assert 'mcp_servers.<server>.tools.<tool>.approval_mode = "approve"' in codex_approval
-    assert "agy" in agy_allow and "headless" in agy_allow and "mcp(<server>/<tool>)" in agy_allow
-    assert "claude -p" in claude and "interactive" in claude and "first time" in claude
-    # Short, and xa does not offer to change any tool's settings.
-    assert sum("trust" in line or "approv" in line or "allow list" in line for line in lines) == 4
-    assert "`xa" not in "\n".join(tail) and "xa mcp" not in "\n".join(tail)
+    assert _notes(out) == [
+        (
+            "note: Codex reads .codex/config.toml only in a trusted project. If this project is not trusted yet, "
+            "add to ~/.codex/config.toml:"
+        ),
+        f"      [projects.'{_codex_path(project)}']",
+        '      trust_level = "trusted"',
+        (
+            "note: codex exec also refuses MCP tool calls that are not approved. Approve each tool in "
+            ".codex/config.toml, outside the xa block:"
+        ),
+        "      [mcp_servers.<server>.tools.<tool>]",
+        '      approval_mode = "approve"',
+        "note: agy in headless mode needs mcp(<server>/<tool>) in its allow list.",
+        "note: claude -p needs no approval; interactive Claude Code asks the first time.",
+    ]
 
 
-def test_codex_trust_setting_is_valid_toml_for_the_project(project):
-    setting = mcp.codex_trust_setting(project)
-    expected = os.path.abspath(project)
+def test_mcp_trust_note_is_a_table_codex_can_read(home, project, source, run_xa):
+    _, out, _ = run_xa("mcp", project)
+    table = "\n".join(line.strip() for line in _notes(out)[1:3])
+    assert tomllib.loads(table) == {"projects": {_codex_path(project): {"trust_level": "trusted"}}}
+
+
+def test_mcp_trust_note_names_the_config_under_codex_home(home, project, source, tmp_path, monkeypatch, run_xa):
+    # Without --home and XA_HOME, CODEX_HOME moves Codex's config.toml.
+    codex_home = tmp_path / "codex-home"
+    monkeypatch.setenv("CODEX_HOME", str(codex_home))
+    monkeypatch.delenv("XA_HOME")
+    _, out, _ = run_xa("mcp", project)
+    assert _notes(out)[0].endswith(f"add to {(codex_home / 'config.toml').as_posix()}:")
+
+
+def test_codex_trust_table_quotes_paths_for_toml(tmp_path):
+    plain = tmp_path / "work" / "demo"
+    assert mcp.codex_trust_table(plain) == [f"[projects.'{_codex_path(plain)}']", 'trust_level = "trusted"']
+    quoted = tmp_path / "it's here"  # a single quote cannot be in a literal string
+    header = mcp.codex_trust_table(quoted)[0]
+    assert header.startswith('[projects."')
     if os.name == "nt":
-        expected = expected[0].upper() + expected[1:]
-    assert tomllib.loads(setting) == {"projects": {expected: {"trust_level": "trusted"}}}
-    assert setting.startswith("projects = { ") and setting.endswith(' = { trust_level = "trusted" } }')
+        assert "\\\\" in header  # a basic string escapes each backslash
+    assert tomllib.loads("\n".join(mcp.codex_trust_table(quoted))) == {
+        "projects": {_codex_path(quoted): {"trust_level": "trusted"}}
+    }
 
 
 @pytest.mark.skipif(os.name != "nt", reason="drive letters and backslashes exist only on Windows")
-def test_codex_trust_setting_spells_windows_paths_as_codex_sees_them():
-    # Upper-case drive letter, backslashes (written as \\ inside the TOML string).
-    setting = mcp.codex_trust_setting(Path("d:/work/demo"))
-    assert setting == r'projects = { "D:\\work\\demo" = { trust_level = "trusted" } }'
+def test_codex_trust_table_spells_windows_paths_as_codex_sees_them():
+    # Upper-case drive letter and backslashes; a literal string needs no escapes.
+    assert mcp.codex_trust_table(Path("d:/work/demo")) == [r"[projects.'D:\work\demo']", 'trust_level = "trusted"']
 
 
+# --- review round 4, item 1: approval tables outside the xa block -----------------------------------
 
-def test_mcp_refuses_an_approval_table_for_a_generated_server_outside_the_block(home, project, source, run_xa):
-    # Item 16 (README): approval settings for a server xa generates cannot live outside the block.
-    run_xa("mcp", project)
-    with open(codex(project), "a", encoding="utf-8") as f:
-        f.write('\n[mcp_servers."fs".tools."read"]\napproval_mode = "approve"\n')
-    before = codex(project).read_bytes()
-    code, out, err = run_xa("mcp", project)
+APPROVE = 'approval_mode = "approve"\n'
+
+
+def _codex_with(project: Path, table: str, where: str) -> str:
+    """Put a user's table before or after the xa block; return the file text."""
+    block = codex(project).read_text(encoding="utf-8")
+    text = f"{table}\n{block}" if where == "before" else f"{block}\n{table}"
+    write(codex(project), text)
+    return text
+
+
+@pytest.mark.parametrize(
+    ("table", "where", "server", "tool"),
+    [
+        ("[mcp_servers.fs.tools.read]\n" + APPROVE, "after", "fs", "read"),
+        ('[mcp_servers."fs".tools.read]\n' + APPROVE, "before", "fs", "read"),
+        ("[mcp_servers.'fs'.tools.'read']\n" + APPROVE, "after", "fs", "read"),
+        ('[ mcp_servers . "fs" . tools . "read" ]\n' + APPROVE, "before", "fs", "read"),
+        ("[mcp_servers.fs.tools]\nread." + APPROVE, "after", "fs", "read"),
+        ('[mcp_servers.fs.tools]\nread = { approval_mode = "approve" }\n', "before", "fs", "read"),
+        ('[mcp_servers."remote".tools."list items"]\n' + APPROVE, "after", "remote", "list items"),
+    ],
+)
+def test_mcp_keeps_tool_approval_tables_outside_the_block(home, project, source, run_xa, table, where, server, tool):
+    assert run_xa("mcp", project)[0] == 0
+    _codex_with(project, table, where)
+    # .mcp.json changes, so the block is rewritten; the user's table stays.
+    changed = json.loads(json.dumps(SERVERS))
+    changed["mcpServers"]["fs"]["command"] = "npx2"
+    write(project / ".mcp.json", json.dumps(changed))
+    code, out, _ = run_xa("mcp", project)
+    assert code == 0, out
+    text = codex(project).read_text(encoding="utf-8")
+    assert table in text
+    parsed = tomllib.loads(text)["mcp_servers"]
+    assert parsed["fs"]["command"] == "npx2"
+    assert parsed[server]["tools"][tool] == {"approval_mode": "approve"}
+    assert run_xa("mcp", project, "--check")[0] == 0
+
+
+@pytest.mark.parametrize(
+    ("table", "reason"),
+    [
+        ('[mcp_servers.fs.env]\nEXTRA = "1"\n', "is also set outside the xa block (env)"),
+        ("[mcp_servers.fs]\ntools.read." + APPROVE, "[mcp_servers.\"fs\".tools.<tool>]"),
+        ('[[mcp_servers.fs.tools]]\nname = "read"\n', "[mcp_servers.\"fs\".tools.<tool>]"),
+        ("[[mcp_servers.fs.tools.read]]\n" + APPROVE, "[mcp_servers.\"fs\".tools.<tool>]"),
+        ("[[mcp_servers.fs]]\n" + APPROVE, "[mcp_servers.\"fs\".tools.<tool>]"),
+        ("[mcp_servers]\nfs.tools.read." + APPROVE, "[mcp_servers.\"fs\".tools.<tool>]"),
+        ("mcp_servers.fs.tools.read." + APPROVE, "[mcp_servers.\"fs\".tools.<tool>]"),
+    ],
+)
+def test_mcp_still_refuses_other_settings_for_a_server_it_writes(home, project, source, run_xa, table, reason):
+    assert run_xa("mcp", project)[0] == 0
+    text = _codex_with(project, table, "before")
+    code, out, _ = run_xa("mcp", project)
     assert code == 1
-    assert "already defined outside the xa block" in out + err
-    assert codex(project).read_bytes() == before
+    refused = next(line for line in out.splitlines() if line.startswith("codex") and "refused" in line)
+    assert reason in refused
+    assert codex(project).read_text(encoding="utf-8") == text
+
+
+def test_mcp_refuses_a_dotted_tools_key_that_joins_the_last_generated_table(home, project, source, run_xa):
+    assert run_xa("mcp", project)[0] == 0
+    text = _codex_with(project, "tools.read." + APPROVE, "after")
+    code, out, _ = run_xa("mcp", project)
+    assert code == 1
+    assert "move it above" in out
+    assert codex(project).read_text(encoding="utf-8") == text
+
+
+def test_mcp_refuses_tools_tables_left_for_a_server_it_no_longer_writes(home, project, source, run_xa):
+    # Codex stops loading its configuration when a server has tools and no command or url (tested).
+    assert run_xa("mcp", project)[0] == 0
+    text = _codex_with(project, "[mcp_servers.remote.tools.list]\n" + APPROVE, "after")
+    dropped = json.loads(json.dumps(SERVERS))
+    del dropped["mcpServers"]["remote"]
+    write(project / ".mcp.json", json.dumps(dropped))
+    code, out, _ = run_xa("mcp", project, "--prune")  # --prune: agy may drop remote; codex is refused
+    assert code == 1
+    assert codex(project).read_text(encoding="utf-8") == text
+    line = next(line for line in out.splitlines() if "refused" in line)
+    assert "remote" in line and "it is not in .mcp.json" in line
+    assert "Delete those tables, or keep remote in .mcp.json" in line
+
+
+def test_mcp_orphan_message_names_a_server_it_skips(home, project, run_xa):
+    servers = {"mcpServers": {"old": {"command": "old-mcp"}}}
+    write(project / ".mcp.json", json.dumps(servers))
+    assert run_xa("mcp", project)[0] == 0
+    _codex_with(project, "[mcp_servers.old.tools.t]\n" + APPROVE, "after")
+    servers["mcpServers"]["old"] = {"type": "sse", "url": "https://sse.example.com/sse"}
+    write(project / ".mcp.json", json.dumps(servers))
+    code, out, _ = run_xa("mcp", project, "--prune")
+    assert code == 1
+    assert "xa skips it" in out
+
+
+def test_mcp_leaves_tools_tables_of_servers_it_never_wrote(home, project, source, run_xa):
+    # Codex merges them with a server defined in the user's own config.toml (tested), so they are not orphans.
+    original = "[mcp_servers.ghost.tools.t]\n" + APPROVE
+    write(codex(project), original)
+    assert run_xa("mcp", project)[0] == 0
+    assert codex(project).read_text(encoding="utf-8").startswith(original)
+
+
+def test_mcp_keeps_a_users_own_server_with_tools(home, project, source, run_xa):
+    original = '[mcp_servers.mine]\ncommand = "mine"\n\n[mcp_servers.mine.tools.t]\n' + APPROVE
+    write(codex(project), original)
+    assert run_xa("mcp", project)[0] == 0
+    assert tomllib.loads(codex(project).read_text(encoding="utf-8"))["mcp_servers"]["mine"]["tools"]["t"]
+
+
+
+def test_mcp_suggests_git_rm_cached_for_a_tracked_output(home, git, git_repo, run_xa):
+    # Round 4 addendum, item 1: the line is in .gitignore already; adding it again would not help.
+    write(git_repo / ".mcp.json", json.dumps(SECRET_SERVERS))
+    write(git_repo / ".gitignore", ".mcp.json\n.codex/config.toml\n")
+    config = write(git_repo / ".codex" / "config.toml", "# mine\n")
+    subprocess.run([git, "-C", str(git_repo), "add", "-f", ".codex/config.toml"], check=True, capture_output=True)
+    code, _, err = run_xa("mcp", git_repo)
+    assert code == 2
+    assert "  .agents/mcp_config.json" in err  # still a line to add
+    assert "  .codex/config.toml" not in err
+    assert "  git rm --cached .codex/config.toml" in err and "stay" in err
+    assert config.read_text(encoding="utf-8") == "# mine\n"
+    assert not (git_repo / ".agents" / "mcp_config.json").exists()
+
+
+
+TOKEN_SERVERS = {
+    "mcpServers": {
+        "gh": {"command": "gh-mcp", "args": ["--api-key", "sk-arg-1", "--token=sk-arg-2"]},
+        "r": {"url": "https://user:pw-3@mcp.example.com/m?key=sk-q-4"},
+    }
+}
+
+
+def test_mcp_dry_run_hides_tokens_in_args_and_urls(home, project, run_xa):
+    # Round 4 addendum 2, S3.
+    write(project / ".mcp.json", json.dumps(TOKEN_SERVERS))
+    _, out, _ = run_xa("mcp", project, "--dry-run")
+    for secret in ("sk-arg-1", "sk-arg-2", "pw-3", "sk-q-4"):
+        assert secret not in out
+    assert any(line.startswith("note:") and "args" in line and "URL" in line for line in out.splitlines())
+    _, out, _ = run_xa("mcp", project, "--dry-run", "--show-secrets")
+    assert all(secret in out for secret in ("sk-arg-1", "sk-arg-2", "pw-3", "sk-q-4"))
+
+
+def test_mcp_explains_hidden_lines_outside_the_block(home, project, run_xa):
+    # Round 4 addendum, item 6: a separate note says why lines are missing; no *** note without ***.
+    write(project / ".mcp.json", json.dumps({"mcpServers": {"fs": {"command": "npx", "args": ["-y", "pkg"]}}}))
+    write(project / ".codex" / "config.toml", 'model = "o3"')
+    _, out, _ = run_xa("mcp", project, "--dry-run")
+    assert 'model = "o3"' not in out and "***" not in out
+    notes = [line for line in out.splitlines() if line.startswith("note:")]
+    assert any("outside the xa block" in line and "--show-secrets" in line for line in notes)
+    assert not any("shown as ***" in line for line in notes)

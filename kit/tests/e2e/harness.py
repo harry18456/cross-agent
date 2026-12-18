@@ -22,10 +22,10 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
-from typing import Iterable
 
 E2E_DIR = Path(__file__).resolve().parent
 KIT_DIR = E2E_DIR.parents[1]
@@ -237,8 +237,7 @@ def clone_sandbox(src: Sandbox, tag: str) -> Sandbox:
 def _strip_nt_prefix(p: Path) -> Path:
     s = str(p)
     for prefix in ("\\\\?\\", "\\??\\"):
-        if s.startswith(prefix):
-            s = s[len(prefix):]
+        s = s.removeprefix(prefix)
     return Path(s)
 
 
@@ -319,7 +318,7 @@ def fill_agents_md(*, title: str, summary: str, sections: dict[str, str], probe:
     sections. Every other section (the Rules above all) stays verbatim.
     """
     template = (TEMPLATE_DIR / "AGENTS.md").read_text(encoding="utf-8")
-    head, *blocks = re.split(r"(?m)^(?=## )", template)
+    _head, *blocks = re.split(r"(?m)^(?=## )", template)
     out = [f"# {title}\n\n{summary.strip()}\n\n"]
     if probe:
         out.append(f"{probe}\n\n")
@@ -397,12 +396,12 @@ def run_xa(*args: str) -> subprocess.CompletedProcess:
     """The kit's `xa`, run from source: nothing installed, no bytecode in the kit."""
     env = child_env(extra_env={"PYTHONPATH": str(KIT_DIR / "src"), "PYTHONDONTWRITEBYTECODE": "1"})
     return subprocess.run([sys.executable, "-m", "xa", *args], env=env, stdin=subprocess.DEVNULL,
-                          capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+                          check=False, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
 
 
 def tool_version(tool: str) -> str:
     try:
-        p = subprocess.run([tool, "--version"], capture_output=True, text=True, timeout=60,
+        p = subprocess.run([tool, "--version"], check=False, capture_output=True, text=True, timeout=60,
                            encoding="utf-8", errors="replace")
         return (p.stdout or p.stderr).strip().splitlines()[-1]
     except (OSError, subprocess.TimeoutExpired, IndexError) as exc:
@@ -429,7 +428,7 @@ def run_cli(
     try:
         proc = subprocess.run(
             argv, cwd=cwd, env=child_env(path_prepend, extra_env), stdin=subprocess.DEVNULL,
-            capture_output=True, timeout=timeout,
+            check=False, capture_output=True, timeout=timeout,
         )
         out, err, code = proc.stdout, proc.stderr, proc.returncode
     except subprocess.TimeoutExpired as exc:
@@ -481,8 +480,8 @@ AGY_ALLOW_RULES = [
     "command(regex:python( .*)?)",
     "command(regex:git (status|diff|log|show|ls-files|check-ignore|rev-parse)( .*)?)",
     "command(regex:(date|Get-Date)( .*)?)",
-    "command(regex:(ls|dir|pwd|cat|type|echo|Get-ChildItem|Get-Content|Get-Location"
-    "|Select-String|findstr|Test-Path|Write-Output)( .*)?)",
+    ("command(regex:(ls|dir|pwd|cat|type|echo|Get-ChildItem|Get-Content|Get-Location"
+    "|Select-String|findstr|Test-Path|Write-Output)( .*)?)"),
 ]
 
 
@@ -537,7 +536,7 @@ def claude_context(sb: Sandbox, settings: dict | None = None) -> str:
     """`claude -p /context`: the memory files Claude Code loaded, without a model call."""
     argv = ["claude", "-p", "/context", "--output-format", "text", "--strict-mcp-config",
             "--no-session-persistence", "--settings", json.dumps({"disableAllHooks": True, **(settings or {})})]
-    p = subprocess.run(argv, cwd=sb.root, env=child_env(), stdin=subprocess.DEVNULL, capture_output=True,
+    p = subprocess.run(argv, cwd=sb.root, env=child_env(), stdin=subprocess.DEVNULL, check=False, capture_output=True,
                        text=True, encoding="utf-8", errors="replace", timeout=300)
     return p.stdout + p.stderr
 
@@ -789,7 +788,7 @@ def skill_was_read(result: CallResult, skill: str) -> bool:
     Only the agent's own actions count: tool inputs and commands, never tool
     output. A directory listing that prints the path is not a read.
     """
-    needle = re.compile(rf"skills[\\/]+{re.escape(skill)}[\\/]+SKILL\.md", re.I)
+    needle = re.compile(rf"skills[\\/]+{re.escape(skill)}[\\/]+SKILL\.md", re.IGNORECASE)
     if result.tool == "claude":
         for use in claude_tool_uses(result):
             if use["name"] == "Skill" and str(use["input"].get("skill", "")).split(":")[-1] == skill:
@@ -821,7 +820,7 @@ class HandoffReport:
 def _parse_iso(value: str) -> datetime | date | None:
     v = value.strip().strip("'\"")
     try:
-        return datetime.fromisoformat(v.replace("Z", "+00:00"))
+        return datetime.fromisoformat(v)
     except ValueError:
         try:
             return date.fromisoformat(v)
@@ -965,7 +964,7 @@ def run_hidden_checks(sb: Sandbox, python: Path, steps: Iterable[int]) -> dict:
     """Run hidden/check_pricing.py against the sandbox; agents never see it."""
     proc = subprocess.run(
         [str(python), str(HIDDEN_DIR / "check_pricing.py"), *map(str, steps)],
-        cwd=sb.root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300,
+        cwd=sb.root, check=False, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300,
     )
     try:
         data = json.loads(proc.stdout)
@@ -977,5 +976,5 @@ def run_hidden_checks(sb: Sandbox, python: Path, steps: Iterable[int]) -> dict:
 def run_pytest(sb: Sandbox, python: Path) -> subprocess.CompletedProcess:
     return subprocess.run(
         [str(python), "-m", "pytest", "-q", "-p", "no:cacheprovider"],
-        cwd=sb.root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600,
+        cwd=sb.root, check=False, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600,
     )

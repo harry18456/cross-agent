@@ -15,16 +15,23 @@ from xa.fsutil import (
     find_leftovers,
     home_display,
     is_link,
+    is_network_path,
     is_within,
-    leftover_notice,
     link_kind,
     read_link_target,
     rel_display,
     same_path,
+    shell_safe,
     split_lines,
 )
 from xa.homes import UserDirs
-from xa.markdown import SPEC_FIELDS, find_references, import_path, inline_references, parse_frontmatter
+from xa.markdown import (
+    SPEC_FIELDS,
+    find_references,
+    import_path,
+    inline_references,
+    parse_frontmatter,
+)
 from xa.output import emit_json, say
 from xa.report import Finding, format_findings, has_errors, summarize
 
@@ -102,7 +109,18 @@ def _check_agents_md(project: Path, home: Path, at_home: bool) -> list[Finding]:
             )
         )
     for number, target in inline_references(text):
-        if os.path.exists(import_path(target, project, home)):
+        found = import_path(target, project, home)
+        if is_network_path(target) or is_network_path(found):  # never open it: see is_network_path
+            out.append(
+                Finding(
+                    "warning",
+                    "agents-md-network-path",
+                    f"AGENTS.md line {number} mentions @{target}, a network location. xa did not check it: "
+                    f"opening it can send your Windows sign-in to that machine. Claude Code may try to import it.",
+                    "Remove the @ (or the path) unless you trust that location.",
+                )
+            )
+        elif os.path.isfile(found):  # Claude Code imports files, not folders
             out.append(
                 Finding(
                     "warning",
@@ -317,16 +335,43 @@ def _check_gitignore(project: Path, at_home: bool) -> list[Finding]:
                 "Save .gitignore as UTF-8 (keep its lines), then run `xa doctor` again.",
             )
         ]
-    out = [
-        Finding(
-            "warning",
-            "gitignore-missing-entry",
-            f"git does not ignore {entry.removeprefix('/')}, so `git add -A` would commit it.",
-            f"Add the line {entry} to .gitignore." if at_home else f"Run `xa init`, or add the line {entry} to .gitignore.",
-        )
-        for entry in project_mod.GITIGNORE_LINES
-        if not gitignore.is_ignored(project, entry.removeprefix("/"), lines)
-    ]
+    out = []
+    for entry in project_mod.GITIGNORE_LINES:
+        path = entry.removeprefix("/")
+        state = gitignore.repo_state(project, path, lines)
+        if state == gitignore.MISSING:
+            folder_only = any(line in (f"{path}/", f"/{path}/") for line in lines)
+            hint = f" A line that ends in / matches folders only, and {path} is a link." if folder_only else ""
+            out.append(
+                Finding(
+                    "warning",
+                    "gitignore-missing-entry",
+                    f"The repository's .gitignore does not ignore {path}, so `git add -A` would commit it.{hint} "
+                    f"Rules in .git/info/exclude or a global excludes file do not count: clones do not have them.",
+                    f"Add the line {entry} to .gitignore."
+                    if at_home
+                    else f"Run `xa init`, or add the line {entry} to .gitignore.",
+                )
+            )
+        elif state == gitignore.IGNORED and gitignore.is_tracked_despite_rule(project, path):
+            out.append(
+                Finding(
+                    "warning",
+                    "gitignore-entry-tracked",
+                    f"git tracks {path}, so its .gitignore rule has no effect: git keeps committing its changes.",
+                    f"Run `{gitignore.untrack_command(project, path)}`. git stops tracking it; the files on disk stay.",
+                )
+            )
+        elif state == gitignore.UNIGNORED:
+            # The user wrote a ! rule on purpose: report it, but do not ask to undo it.
+            out.append(
+                Finding(
+                    "info",
+                    "gitignore-entry-unignored",
+                    f"A ! rule in .gitignore un-ignores {path}, so git commits it.",
+                    f"Keep the rule if {path} belongs in git; otherwise remove it.",
+                )
+            )
     if gitignore.has_entry(lines, project_mod.OLD_HANDOFF_LINE):
         out.append(
             Finding(
@@ -340,11 +385,11 @@ def _check_gitignore(project: Path, at_home: bool) -> list[Finding]:
 
 
 def _check_leftovers(project: Path) -> list[Finding]:
-    """Folders a `xa link --migrate` set aside and did not finish deleting."""
+    """Folders a `xa link --migrate` set aside and did not finish deleting. Report only."""
     out = []
-    for leftover in find_leftovers(project / ".claude"):
-        message, fix = leftover_notice(leftover, rel_display(leftover, project), ".agents/skills")
-        out.append(Finding("warning", "xa-old-leftover", message, fix))
+    for leftover in find_leftovers(project / ".claude", "skills"):
+        message, fix, alone = project_mod.leftover_note_for(project, leftover)
+        out.append(Finding("warning", "xa-old-leftover", message, fix, alone))
     return out
 
 
@@ -435,11 +480,27 @@ def _check_environment(dirs: UserDirs) -> list[Finding]:
     return out
 
 
-def _sync_command(source: Path | None, home: Path) -> str:
-    """The xa sync command that regenerates the targets from source."""
+TOOL_NAMES = {"claude": "Claude Code", "codex": "Codex", "agy": "agy", "copilot": "Copilot CLI"}
+_UNSAFE_PATH_NOTE = " The source path has characters a shell would act on, so it is shown on its own; quote it."
+
+
+def _sync_command(source: Path | None, home: Path, only: list[str] | None = None) -> tuple[str, str]:
+    """(the xa sync command that regenerates targets from source, a path to show on its own).
+
+    A source path with characters a shell acts on never goes into the command
+    the user copies; the command then says where the path goes.
+    """
+    words = "xa sync" + (f" --only {','.join(only)}" if only else "")
     if source is None or same_path(source, home / sync.SOURCE_REL):
-        return "xa sync"
-    return f'xa sync --source "{Path(os.path.abspath(source)).as_posix()}"'
+        return words, ""
+    path = Path(os.path.abspath(source)).as_posix()
+    if shell_safe(path):
+        return f'{words} --source "{path}"', ""
+    return f"{words} --source <the path below>", path
+
+
+def _note(path: str) -> str:
+    return _UNSAFE_PATH_NOTE if path else ""
 
 
 def _check_sync(dirs: UserDirs) -> list[Finding]:
@@ -459,6 +520,17 @@ def _check_sync(dirs: UserDirs) -> list[Finding]:
         )
     elif displays:
         source = sync.source_from_display(displays[0], home)
+        if is_network_path(displays[0]) or is_network_path(source):  # never open it: see is_network_path
+            out.append(
+                Finding(
+                    "info",
+                    "sync-source-network",
+                    f"{', '.join(sorted(recorded))} were generated from {displays[0]}, a network location. xa did "
+                    "not check them: it does not open network paths it reads from files.",
+                    "To check them, run `xa sync --check` with --source set to that path.",
+                )
+            )
+            return out
     try:
         plan = sync.plan_sync(home, source, dirs=dirs)
     except sync.SourceMissing:
@@ -483,29 +555,49 @@ def _check_sync(dirs: UserDirs) -> list[Finding]:
                 )
             )
             return out
+        command, path = _sync_command(source, home)
         out.append(
             Finding(
                 "warning",
                 "sync-source-missing",
                 f"{', '.join(sorted(recorded))} were generated from {home_display(source, home)}, which does "
                 "not exist.",
-                f"Restore the source and run `{_sync_command(source, home)}`, or run `xa sync --remove`.",
+                f"Restore the source and run `{command}`, or run `xa sync --remove`.{_note(path)}",
+                path,
             )
         )
         return out
     except XaError as exc:
         return [*out, Finding("warning", "sync-source-invalid", exc.oneline(), "Fix the source, then run `xa sync`.")]
+    # Plain `xa sync` also creates missing targets; suggest only what updates existing ones.
+    missing = any(tp.action == "create" for tp in plan.targets)
+    stale = [tp.name for tp in plan.targets if tp.action not in ("create", "unchanged", "refused")]
     for tp in plan.targets:
         shown = home_display(tp.path, home)
         if tp.action == "refused":
             out.append(Finding("warning", "sync-refused", f"{shown}: {tp.refused}", "See `xa sync --dry-run`."))
+        elif tp.action == "create":
+            # Not a stale copy: the user may not use this tool at all.
+            tool = TOOL_NAMES[tp.name]
+            command, path = _sync_command(source, home, [tp.name])
+            out.append(
+                Finding(
+                    "info",
+                    "sync-target-missing",
+                    f"{shown} does not exist, so {tool} does not get the shared instructions.",
+                    f"Run `{command}` if you use {tool}.{_note(path)}",
+                    path,
+                )
+            )
         elif tp.action != "unchanged":
+            command, path = _sync_command(source, home, stale if missing else None)
             out.append(
                 Finding(
                     "warning",
                     "sync-out-of-date",
                     f"{shown} is out of date with {plan.source_display}.",
-                    f"Run `{_sync_command(source, home)}`.",
+                    f"Run `{command}`.{_note(path)}",
+                    path,
                 )
             )
         out.extend(Finding("warning", "sync-notice", w, "Shorten the shared source.") for w in tp.warnings)

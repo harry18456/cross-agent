@@ -30,6 +30,7 @@ def build_wheel(project_dir: Path, out_dir: Path) -> zipfile.ZipFile:
         capture_output=True,
         text=True,
         timeout=300,
+        check=False,
     )
     assert result.returncode == 0, result.stderr
     wheels = list(out_dir.glob("*.whl"))

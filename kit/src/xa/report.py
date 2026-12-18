@@ -17,13 +17,17 @@ class Finding:
     code: str
     message: str
     fix: str = ""
+    path: str = ""  # a path the user handles by hand: printed on its own line, never inside a command
 
     def __post_init__(self) -> None:
         if self.level not in LEVELS:
             raise ValueError(f"unknown level {self.level!r}")
 
     def to_dict(self) -> dict[str, str]:
-        return {"level": self.level, "code": self.code, "message": self.message, "fix": self.fix}
+        out = {"level": self.level, "code": self.code, "message": self.message, "fix": self.fix}
+        if self.path:
+            out["path"] = self.path
+        return out
 
 
 def has_errors(findings: list[Finding]) -> bool:
@@ -46,6 +50,8 @@ def format_findings(findings: list[Finding]) -> list[str]:
         out.append(f"{f.level:<8}{f.code}: {f.message}")
         if f.fix:
             out.append(f"{'':<8}fix: {f.fix}")
+        if f.path:
+            out.append(f"{'':<13}{f.path}")
     return out
 
 

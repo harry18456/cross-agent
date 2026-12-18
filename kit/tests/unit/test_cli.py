@@ -89,7 +89,7 @@ def test_os_errors_become_exit_1(monkeypatch, run_xa):
 def test_python_dash_m_runs_the_cli(home):
     env = dict(os.environ, XA_HOME=str(home))
     result = subprocess.run(
-        [sys.executable, "-m", "xa", "--version"], capture_output=True, text=True, env=env, timeout=60
+        [sys.executable, "-m", "xa", "--version"], capture_output=True, text=True, env=env, timeout=60, check=False
     )
     assert result.returncode == 0
     assert result.stdout.strip() == f"xa {xa.__version__}"
@@ -126,7 +126,7 @@ def test_home_is_explicit_with_the_option_or_xa_home(monkeypatch):
     assert not cli.home_is_explicit(None)
 
 
-def test_mcp_options_reach_run_mcp(project, monkeypatch, run_xa):
+def test_mcp_options_reach_run_mcp(home, project, monkeypatch, run_xa):
     from xa import mcp
 
     seen = {}
@@ -137,7 +137,9 @@ def test_mcp_options_reach_run_mcp(project, monkeypatch, run_xa):
 
     monkeypatch.setattr(mcp, "run_mcp", fake)
     assert run_xa("mcp", project, "--prune", "--show-secrets", "--dry-run")[0] == 0
+    dirs = seen.pop("dirs")  # round 4, item 3: the trust note names Codex's own config.toml
     assert seen == {"check": False, "dry_run": True, "prune": True, "show_secrets": True}
+    assert dirs.home == home and dirs.codex == home / ".codex"
 
 
 def test_doctor_gets_user_dirs_that_follow_codex_home_only_without_home(home, project, tmp_path, monkeypatch, run_xa):

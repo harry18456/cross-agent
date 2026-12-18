@@ -11,9 +11,8 @@ from __future__ import annotations
 import os
 import secrets
 
-import pytest
-
 import harness as h
+import pytest
 
 pytestmark = [
     pytest.mark.e2e,

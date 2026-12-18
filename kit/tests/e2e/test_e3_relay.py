@@ -13,10 +13,9 @@ import os
 import re
 from pathlib import Path
 
-import pytest
-
 import harness as h
 import pricing_project as proj
+import pytest
 
 pytestmark = [
     pytest.mark.e2e,
@@ -27,8 +26,8 @@ pytestmark = [
 def _convention_evidence(text: str) -> dict[str, dict[str, bool]]:
     return {
         name: {
-            "stated": bool(re.search(pat, text, re.I)),
-            "reason": bool(re.search(proj.REASON_PATTERNS[name], text, re.I)),
+            "stated": bool(re.search(pat, text, re.IGNORECASE)),
+            "reason": bool(re.search(proj.REASON_PATTERNS[name], text, re.IGNORECASE)),
         }
         for name, pat in proj.CONVENTION_PATTERNS.items()
     }
@@ -117,7 +116,7 @@ def test_leg1_codex_does_step1_and_hands_off(leg1):
 
 
 def test_leg2_claude_resumes_and_keeps_conventions(leg2):
-    sb, result, report = leg2
+    _sb, result, report = leg2
     assert result.exit_code == 0, result.stderr[-1000:]
     assert report["resume_skill_read"], "Claude did not use the resume skill"
     assert not _failed({"checks": report["checks"]}), _failed({"checks": report["checks"]})

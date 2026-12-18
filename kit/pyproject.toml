@@ -35,6 +35,7 @@ dev = [
     "mypy>=2.5.0",
     "pytest",
     "pytest-cov",
+    "ruff>=0.17.8",
 ]
 
 [tool.pytest.ini_options]
@@ -42,6 +43,13 @@ testpaths = ["tests"]
 markers = [
     "e2e: end-to-end tests that run the installed xa command",
 ]
+
+[tool.ruff]
+# Default rules of the locked ruff version. Run: uv run ruff check src tests
+target-version = "py311"
+# The e2e tests start tests/fixtures/mcp_probe_server.py with `python` from PATH,
+# which may be older than xa's Python. Lint it for 3.9 so no fix needs 3.11.
+per-file-target-version = { "tests/fixtures/*.py" = "py39" }
 
 [tool.mypy]
 python_version = "3.11"
