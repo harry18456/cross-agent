@@ -39,6 +39,7 @@
 
 ## 驗證
 
-- `18` E1：三個工具讀到模板的 `AGENTS.md`。
+- `18` E1（已實測）：Claude Code、Codex、`agy` 都讀到模板的 `AGENTS.md`，模型答對探針。
+- `18` E4（已實測）：必須保留 `CLAUDE.md` 的專案，可在使用者設定加 `pluginConfigs["cc-plugin-agents-md@builtin"].options.instructionFiles = "claude-md-and-agents-md"`，讓 Claude Code 兩個檔都讀。這個設定只從使用者設定讀取，專案設定無效。
 - `16` C1 到 C3（已實測）：Copilot CLI 讀 `AGENTS.md`。`CLAUDE.md` 只寫 `@AGENTS.md` 時，內容送出 2 次。這支持不用 `@AGENTS.md` 的決定。
 - `xa doctor` 的單元測試：偵測 `CLAUDE.md`、大小、引用行。

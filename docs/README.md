@@ -21,7 +21,7 @@
 | 實作：`xa` 小工具、專案模板、`handoff` 與 `resume` skill | `../kit/` |
 | Copilot CLI 的本機實測 | [research/16](research/16-copilot-cli-local.md) |
 | rulesync 的隔離試用 | [research/17](research/17-rulesync-trial.md) |
-| 模板的端到端實測 | `research/18`（進行中） |
+| 模板的端到端實測 | [research/18](research/18-kit-e2e-verification.md) |
 
 本檔其他章節仍是研究的整理，維持中性寫法。
 
@@ -46,7 +46,7 @@
 | [research/15-landscape-scan.md](research/15-landscape-scan.md) | 廣度掃描：找出前面沒有涵蓋的做法家族 | 完成 |
 | [research/16-copilot-cli-local.md](research/16-copilot-cli-local.md) | Copilot CLI 的本機實測（離線模式） | 完成 |
 | [research/17-rulesync-trial.md](research/17-rulesync-trial.md) | rulesync 與 ai-rulez 的隔離試用 | 完成 |
-| research/18-kit-e2e-verification.md | 模板與交接 skill 的端到端實測 | 進行中 |
+| [research/18-kit-e2e-verification.md](research/18-kit-e2e-verification.md) | 模板與交接 skill 的端到端實測：三棒接力 | 完成 |
 
 每份文件的規則：
 
@@ -187,7 +187,8 @@
 
 - 註 1：Claude Code 從 v2.1.277 起讀 `AGENTS.md`。專案目錄或上層有 `CLAUDE.md`、`.claude/CLAUDE.md`、`CLAUDE.local.md` 任一個時，它預設不讀 `AGENTS.md`。`/config` 的 Project instructions 設成 `claude-md-and-agents-md` 後，兩種檔案都讀。
   - 實測確認：`CLAUDE.md` 與 `CLAUDE.local.md` 都會讓 `AGENTS.md` 停止載入。`.claude/rules/` 不會。使用者層的 `~/.claude/CLAUDE.md` 也不會。
-  - 沒有實測：`claude-md-and-agents-md` 這個設定。
+  - 實測（`18` §6）：設定鍵是 `pluginConfigs["cc-plugin-agents-md@builtin"].options.instructionFiles`。值為 `claude-md-and-agents-md` 時兩個檔都載入。這個鍵只從使用者設定、`--settings`、managed settings 讀取。
+  - 實測（`18` §3）：`--setting-sources` 不含 `user`，而且專案在家目錄底下時，`~/.claude/CLAUDE.md` 被當成專案檔，`AGENTS.md` 因此不載入。
 - 註 2：Codex 的 `project_doc_fallback_filenames = ["CLAUDE.md"]` 讓它在沒有 `AGENTS.md` 的目錄改讀 `CLAUDE.md`。
 - 註 3：Copilot CLI 只在內容完全相同時去重（文件；實測，`16`）。`CLAUDE.md` 只寫 `@AGENTS.md` 時，`AGENTS.md` 的內容送出 2 次（實測，`16` C3）。
 
@@ -292,6 +293,9 @@ MCP 的 client 設定檔沒有標準。提案 SEP-2633 在 2026-11-27 關閉，�
 - `agy -p` 在輸出導向檔案與 pipe 時都正常（實測）。過去的兩個非 TTY issue 都已關閉。
 - 從 Git Bash 呼叫 `agy -p "/<指令>"` 時，要加 `MSYS_NO_PATHCONV=1`。否則 slash command 會被改寫成路徑（實測）。
 - `agy` 會在執行時自動更新。呼叫它的 script 無法假設版本固定（實測）。
+- `agy -p` 有一個指令被允許清單擋下時，整個回合就結束。結束碼仍是 0，回答是空字串，結果事件的 `denied_actions` 有紀錄（實測，`18` §5.2）。
+- Codex 的 `workspace-write` 沙盒把 `.agents/` 當成唯讀，和 `.git/` 一樣（實測，`18` §5.2）。
+- Codex 在 Windows 用另一個帳號執行 shell 指令。這個帳號建立的部分檔案，例如 Python 3.13 的 `.pytest_cache`，使用者與其他 agent 讀不到也刪不掉（實測，`18` §5.6）。
 
 ### Hooks、subagent、plugin
 
@@ -683,7 +687,7 @@ Hooks 與 subagent 定義沒有標準。Agent Plugins 1.0.0 明文排除這兩�
 
 ## 研究的限制
 
-1. 實測只涵蓋「工具有沒有載入檔案、有沒有列出 skill」。沒有測 skill 的執行、記憶、MCP、session 轉移。
+1. 第一輪的實測只涵蓋「工具有沒有載入檔案、有沒有列出 skill」。第二階段的 `18` 測了 skill 的執行與三棒接力。記憶與 session 轉移沒有實測。
 2. 這台機器沒有安裝 Copilot CLI。`16` 用 npx 執行 1.0.128，在離線模式實測載入行為。這台機器登入的 GitHub 帳號不能使用 Copilot CLI（403），所以沒有真實模型的回答。
 3. 實測只做了專案層。全域層的測試需要修改全域設定，所以沒有做。
 4. `agy` 在測試中從 1.5.21 自動更新到 1.5.30。實測結果屬於 1.5.30。

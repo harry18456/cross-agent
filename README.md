@@ -12,7 +12,7 @@
 
 1. 專案規則與知識地圖寫在根目錄的 `AGENTS.md`。四個工具都讀它。
 2. 專案知識寫在 `docs/`，跟程式碼一起 review。
-3. 換 agent 前，用 `handoff` skill 寫 `.agents/HANDOFF.md`。下一個 agent 用 `resume` skill 接手。
+3. 換 agent 前，用 `handoff` skill 在 repo 根目錄寫 `HANDOFF.md`。下一個 agent 用 `resume` skill 接手。
 4. skills 放在 `.agents/skills/`。Claude Code 經由 `.claude/skills` 這個 junction 看到它們。
 5. 個人規則寫一份，用 `xa sync` 寫到四個工具各自的位置。
 
