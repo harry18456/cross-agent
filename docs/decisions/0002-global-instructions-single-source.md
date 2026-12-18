@@ -39,6 +39,7 @@
 - **各工具用原生引用指向同一份來源**（問題 2 的選項 A）。
   - Codex 做不到。
   - `agy` 與 Copilot 的全域引用沒有實測。
+  - Copilot 的 `COPILOT_CUSTOM_INSTRUCTIONS_DIRS` 不內嵌目錄內的 `AGENTS.md`（`16` C10）。
 - **寫進 `~/.gemini/config/rules/`。** frontmatter 寫錯時會被靜默丟棄。
 - **rulesync 的 global 模式。** 它預設整份覆蓋使用者的指令檔（`17`）。見 `0009`。
 
@@ -50,4 +51,5 @@
 ## 驗證
 
 - `xa sync` 的單元測試（暫存的 home）。
+- `16` C8（已實測）：Copilot CLI 讀 `$COPILOT_HOME/copilot-instructions.md`。
 - 待做：`agy` 實際讀到 `~/.gemini/config/AGENTS.md`。

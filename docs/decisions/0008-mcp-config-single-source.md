@@ -32,8 +32,10 @@
 - Codex 只在專案被 trusted 時讀 `.codex/config.toml`。
 - SSE server 無法同步到 Codex 與 `agy`。xa 會略過並警告。
 - 環境變數的展開規則各工具不同。值含 `${` 時，xa 會警告。
+- Copilot CLI 也只在資料夾被信任時讀 `.mcp.json`。某些 GitHub 帳號的組織 policy 會停用第三方 MCP server（`16` §1.3）。
 
 ## 驗證
 
 - `xa mcp` 的單元測試。產生的 TOML 用 `tomllib` 解析確認。
+- `16` C6（已實測，離線模式）：Copilot CLI 讀 `.mcp.json` 的 stdio server 並能呼叫。`type` 與 `tools` 可以省略。
 - 待做：三個工具實際看到同一個 server。

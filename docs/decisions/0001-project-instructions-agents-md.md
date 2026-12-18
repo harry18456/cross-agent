@@ -40,5 +40,5 @@
 ## 驗證
 
 - `18` E1：三個工具讀到模板的 `AGENTS.md`。
-- `16` C1 到 C3：Copilot CLI 的指令檔載入。
+- `16` C1 到 C3（已實測）：Copilot CLI 讀 `AGENTS.md`。`CLAUDE.md` 只寫 `@AGENTS.md` 時，內容送出 2 次。這支持不用 `@AGENTS.md` 的決定。
 - `xa doctor` 的單元測試：偵測 `CLAUDE.md`、大小、引用行。
