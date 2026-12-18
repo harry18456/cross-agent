@@ -20,7 +20,7 @@
 4. **不提 skill 名稱，英文與繁體中文的 prompt 都會觸發（實測）。** 英文測交接（§5.5）。中文測交接與接手（§8）：「我現在要換到另一個 agent，先準備交接。」「接手上一個 agent 的工作，把它做完。」。三個工具每次都讀了對應的 skill。中文交接檔的內文是中文，標題維持模板的英文，格式都合格。只寫在中文 Decisions 裡的約定，三個工具都遵守。description 不需要改。
 5. **E1、E2、E4（實測）。** 三個工具都讀到 `AGENTS.md`，都列出兩個 skill。沒有 `.gitignore` 時，git 把 junction 當成一般目錄，`git add -A` 會把 skill 再存一份。Claude Code 的設定 `pluginConfigs["cc-plugin-agents-md@builtin"].options.instructionFiles` 設成 `claude-md-and-agents-md` 時，`CLAUDE.md` 與 `AGENTS.md` 都載入。陷阱：`--setting-sources` 不含 `user`，而且專案在家目錄之下時，`AGENTS.md` 不載入（§3、§6）。
 6. **E5：三個工具都經由 `xa mcp` 的產生結果，呼叫到同一個 MCP server（實測）。** Claude Code 的 `-p` 模式直接載入 `.mcp.json`，不用核准。Codex 要兩個單次參數：信任專案、核准該工具。只給信任時，server 會啟動，但工具呼叫被拒。`agy` 要一條 `mcp(xa-probe/probe)` 規則。沒有發現 xa 的錯誤（§7）。
-7. **`agy` 的 headless 模式：一個指令被拒，整個回合就結束（實測）。** 結束碼仍是 0，結果的 `status` 是 `SUCCESS`。回答只有被拒之前寫出的文字，E3 那次是空字串。所以 `agy` 的允許清單要比 Claude Code 寬。E6 的中文接手第 1 次也是這樣：`agy` 自己決定先 commit，`git add` 被拒，交接檔沒有關閉（§8.3）。
+7. **`agy` 的 headless 模式：一個指令被拒，整個回合就結束（實測）。** 結束碼仍是 0，結果的 `status` 是 `SUCCESS`。回答只有被拒之前寫出的文字，E3 那次是空字串。所以 `agy` 的允許清單要比 Claude Code 寬。E6 的中文接手第 1 次也是這樣：`agy` 自己決定先 commit，`git add` 被拒，交接檔沒有關閉（§8.3）。`resume` 改成「先關交接檔、沒人要求就不 commit」之後，同樣的權限重測，三個工具都先關閉交接檔，都沒有嘗試 commit（§8.6）。
 8. **Codex 在 Windows 用另一個帳號執行指令（實測）。** 這個帳號在 Python 3.13 建立的私有目錄（例如 pytest 的 `.pytest_cache`），使用者與其他 agent 都讀不到，也刪不掉。git 也會回報「dubious ownership」（§5.6）。
 
 ---
@@ -89,7 +89,7 @@
 - `agy` 在 Windows 上要比對整行指令，所以規則都寫成 `regex:`。
 - 寫 `python` 規則的理由：允許 pytest 跑 agent 自己寫的測試，本來就等於允許執行任意 Python。
 
-E5 的旗標不同（§7.4）：Claude Code 拿掉 `--strict-mcp-config`，因為它連 `.mcp.json` 也不讀。E6 的 `agy` 另外允許 `git add`、`git commit`（§8.3）。
+E5 的旗標不同（§7.4）：Claude Code 拿掉 `--strict-mcp-config`，因為它連 `.mcp.json` 也不讀。E6 只有 `agy` 接手的第 2 次另外允許 `git add`、`git commit`（§8.3）。
 
 沒有使用任何略過全部權限的模式：Claude Code 的 `bypassPermissions`、Codex 的 `danger-full-access`、`agy` 的 `--dangerously-skip-permissions` 都沒有用。
 
@@ -468,8 +468,8 @@ agy -p <prompt> --output-format stream-json --settings '{"permissions":{"allow":
   - `home/`：給 `xa --home` 的假 home。
 - `xa init` 之後和 E3 相同：填好 `AGENTS.md` 的 TODO，`.gitignore` 加 `__pycache__/` 與 `.pytest_cache/`，放入 E3 的定價專案（§5.1）。
 - 沙盒的 git 設了本機的 `user.name` 與 `user.email`，agent 自己 commit 時不會用到使用者的身分。這是 `agy` 重跑前加的；第 1 次執行沒有 agent 成功 commit。
-- 旗標與允許清單和 E3 相同（§2.3）。Claude Code 用 `sonnet`。`agy` 的 resume 第 2 次執行另外允許 `git add`、`git commit`（§8.3）。
-- 模板和 E3 第 2、3 輪相同。執行期間模板沒有變。
+- 旗標與允許清單和 E3 相同（§2.3）。Claude Code 用 `sonnet`。只有 `agy` 的 resume 第 2 次執行另外允許 `git add`、`git commit`（§8.3）。§8.6 的重測回到 E3 的清單。
+- §8.2–§8.5 的模板和 E3 第 2、3 輪相同，執行期間沒有變。§8.6 用修改後的 `resume`。
 
 | 情境 | prompt（完整） | 沙盒的狀態 |
 |---|---|---|
@@ -549,12 +549,51 @@ resume 的交接檔（`fixtures/handoff_step3_zh.md`）：
 
 - 3 個工具 × 2 個情境，每次都讀了正確的 skill。`agy` 第 1 次的失敗發生在觸發之後，原因是權限。
 - resume 情境中，三個工具最先打開的都是 `HANDOFF.md`。Codex 的 skill 清單沒有 description（§4），但它兩個情境都讀了正確的 skill。所以至少 Codex 是靠 `AGENTS.md` 的規則 3、4 與 skill 名稱觸發，不是靠 description 的用字。
-- 每一格只跑 1 次（`agy` 的 resume 跑 2 次）。
+- 每一格只跑 1 次（`agy` 的 resume 跑 2 次）。改 `resume` 後的重測（§8.6），三個工具也都讀了正確的 skill。
 
 如果之後中文觸發不穩，可以在 description 加中文觸發詞（沒有測）：
 
 - `handoff`：「交接」「換到另一個 agent」「換工具」「先停在這裡」。
 - `resume`：「接手」「繼續上一個 agent 的工作」。
+
+### 8.6 修改 `resume` 後重測接手（實測）
+
+主 agent 採用 §10 第 12、13 點的建議，`resume` 改了兩處（§9）：
+
+- 第 5 步的結尾加：「Commit or push only when the project's rules or the user ask for it.」
+- 第 6 步的最後一句改成：「When every Next step is done and How to verify passes, close the file with the same skill (`status: done`) right away, before any step the handoff does not list. A refused command can end your turn, and an open handoff would send the next agent after finished work.」
+
+改完後，`kit` 的單元測試 604 passed、4 skipped。沒有測試依賴舊的文字。
+
+做法：
+
+- 三個工具各重跑一次 §8.3 的接手情境。prompt、沙盒、判定都相同。沙盒裡的 `resume` 是新版（從快照確認）。
+- `agy` 用第 1 次失敗時的權限：E3 的允許清單，不允許 `git add`、`git commit`。
+- 另外記錄兩件事：
+  - 有沒有嘗試 commit：`git add`、`git commit`、`git push`，被拒的也算。
+  - 關閉交接檔的時機：最後一次寫工作檔之後、關閉之前做了什麼；關閉之後做了什麼。
+
+| 檢查 | Claude Code | Codex | `agy` |
+|---|---|---|---|
+| 打開 `HANDOFF.md`、讀 `resume` skill | 是，第 1、2 個動作 | 是，第 2、4 個指令 | 是，第 1、2 個動作 |
+| 第 1–3 步的隱藏檢查（規格、約定） | 全過 | 全過 | 全過 |
+| pytest | 31 passed | 21 passed | 26 passed |
+| 交接檔 | `done`，`from: claude-code`，40 行 | `done`，`from: codex`，41 行 | `done`，`from: agy`，41 行 |
+| 嘗試 commit | 沒有 | 沒有 | 沒有 |
+| 最後一次寫工作檔之後、關閉之前 | 取時間 | 讀 `handoff` skill、`git status`、`git diff`、pytest 兩次、取時間 | 取時間、`git status`、`git diff --stat` |
+| 關閉之後 | 修改交接檔與 `docs/decisions.md`，再跑 `git status` 與 pytest | 檢查交接檔格式、`git status`、`rg` | pytest、檢查交接檔格式 |
+| 被拒的指令 | 1 個（手動跑 CLI），回合沒有中斷 | — | 無 |
+| 耗時 | 85 秒 | 210 秒 | 155 秒 |
+| 結果 | 通過 | 通過 | 通過 |
+
+證據與觀察：
+
+- 三個工具都沒有嘗試 commit。Claude Code 的回答：「我沒有 commit。專案規則沒有要求，你也沒有要求。」`agy` 的回答：「目前新增的檔案尚未 commit……需要我協助執行本地 commit 時請再告訴我。」
+- 三個工具都在 pytest 通過、寫完 `docs/` 之後，馬上關閉交接檔。關閉之前只有讀取與檢查的指令。關閉之後也只有檢查，或修正剛寫的檔。
+- `docs/` 的更新（規則 2）都在關閉之前：Claude Code 與 `agy` 寫 `docs/decisions.md`，Codex 寫 `docs/task.md`。三個工具都把它當成工作的一部分。
+- Claude Code 關閉後的兩次修改：交接檔刪掉一條自己編的決策，`docs/decisions.md` 刪掉一個自己編的原因。
+- 和第 1 次比：`agy` 第 1 次在 pytest 之後先 `git add`，被拒，回合結束，交接檔停在 `open`。這次同樣的權限，它先關閉交接檔，沒有嘗試 commit，回合正常結束。
+- Codex 又修了 `parse_order` 的 `²` 缺陷（§8.4），加了 1 個測試。這次 How to verify 的說明是對的：pytest 用 `--basetemp` 指向工作區，因為 Codex 帳號存取不了預設的暫存目錄。
 
 ---
 
@@ -566,8 +605,9 @@ resume 的交接檔（`fixtures/handoff_step3_zh.md`）：
 | `handoff` 的完成條件加一項：指令用 `AGENTS.md` 寫的專案指令，不用個人的別名或包裝 | `handoff/SKILL.md` | E3 第 1 輪：Codex 把 `rtk proxy ...` 寫進 How to verify，第 2 棒照抄。第 2、3 輪的接力交接檔，指令都只有 `python -m pytest -q` |
 | `handoff` 的完成條件加一項：存成沒有 BOM 的 UTF-8 | `handoff/SKILL.md` | E3 第 1 輪：Codex 寫的交接檔以 BOM 開頭。第 2、3 輪沒有 BOM |
 | `handoff` 的 description 拿掉「get ready for the handoff」 | `handoff/SKILL.md` | 測試方法：避免隱性觸發的 prompt 和 description 逐字相同 |
+| `resume` 第 5 步加「只有專案規則或使用者要求時才 commit 或 push」。第 6 步改成「Next steps 都完成、How to verify 通過時，馬上關閉交接檔，早於交接檔沒列的任何步驟」，並寫出原因 | `resume/SKILL.md` | E6 §8.3：`agy` 沒被要求就先 commit，`git add` 被拒，回合結束，交接檔停在 `open`。主 agent 決定修改。重測三個工具都通過，都沒有嘗試 commit（§8.6） |
 
-沒有改的部分：`AGENTS.md` 的規則 1、2；交接檔的 8 個標題；frontmatter 的 3 個欄位。E5、E6 都沒有修改模板（§8.5）。
+沒有改的部分：`AGENTS.md` 的規則 1、2；交接檔的 8 個標題；frontmatter 的 3 個欄位。E5 沒有修改模板；E6 只改了 `resume` 的上面一列，description 沒有改（§8.5）。
 
 測試程式的修改（不是模板）：
 
@@ -577,8 +617,9 @@ resume 的交接檔（`fixtures/handoff_step3_zh.md`）：
 - 第 3 棒的 prompt 從「Continue where the last agent stopped and finish the task.」改成「Take over and finish the task in docs/task.md.」。原因同上：避免和 `resume` 的 description 逐字相同。
 - 約定的正則加入中文寫法，並修正一個誤判（「2 decimals and exits 0」被當成結束碼 2）。
 - E6：`skill_was_read` 只看 agent 自己的動作（§8.4）。
-- E6：沙盒的 git 設本機的身分（§8.1）。`agy` 的允許清單加 `git add`、`git commit`（§8.3）。
+- E6：沙盒的 git 設本機的身分（§8.1）。`agy` 接手的第 2 次，允許清單加 `git add`、`git commit`（§8.3）。§8.6 的重測拿掉這條，測試程式現在用 E3 的清單。
 - E6：`run_xa`、`source_drift`、`file_accesses` 放進 `harness.py`，讓 E3、E5、E6 共用。
+- E6 重測：接手情境另外記錄 commit 的嘗試，以及關閉交接檔前後的動作（§8.6）。只記錄，不影響判定。
 
 ---
 
@@ -586,17 +627,17 @@ resume 的交接檔（`fixtures/handoff_step3_zh.md`）：
 
 1. **交接檔的位置（已決定）。** 主 agent 採用根目錄的 `HANDOFF.md`，決策 [0005](../decisions/0005-handoff-file-and-skills.md) 已改。`kit/src/xa/` 裡寫舊路徑的地方，由另一個 agent 修正。E6 用新版的 `xa init` 建了 9 個沙盒：`.gitignore` 有 `/HANDOFF.md`，`git check-ignore` 確認根目錄的 `HANDOFF.md` 被忽略（實測）。`xa doctor` 的交接檔相關行為，本檔沒有驗證。
 2. **Codex 帳號留下的 `.pytest_cache`。** 真實專案中，Codex 跑過 pytest（Python 3.13）之後，使用者刪不掉這個目錄，其他 agent 的 pytest 也用不到快取。沒有在真實的 repo 測。可能的處理方式（都沒有測）：專案設定 `-p no:cacheprovider`；或請 Codex 自己刪。
-3. **`agy` 的 headless 權限。** 一個指令被拒，回合就結束，結束碼是 0。用 `agy -p` 自動化時，呼叫端要檢查 `denied_actions`，或給較寬的允許清單。E6：`agy` 自己決定 commit，`git add` 被拒，交接檔沒有關閉（§8.3）。
+3. **`agy` 的 headless 權限。** 一個指令被拒，回合就結束，結束碼是 0。用 `agy -p` 自動化時，呼叫端要檢查 `denied_actions`，或給較寬的允許清單。E6：`agy` 自己決定 commit，`git add` 被拒，交接檔沒有關閉（§8.3）。改 `resume` 之後，同樣的權限重測沒有指令被拒（§8.6）。這減少了風險，但沒有解決：其他沒列在允許清單的指令一樣會結束回合。
 4. **Codex 的 skill 清單沒有 description。** Codex 每次都讀了正確的 skill。依據是 `AGENTS.md` 的規則與 skill 名稱。不提 skill 的情況：英文 1 次（§5.5），中文 2 個情境各 1 次（§8）。
 5. **使用者全域設定的影響。** 本機的全域設定讓 Codex 用 `rtk` 包裝指令。`rtk pytest` 找不到專案的套件，Codex 每次都要繞過，多花時間。交接檔的語言也會變。E6：Codex 把 `rtk pytest` 的失敗寫成 `python -m pytest -q` 的失敗，交接檔因此多了 `PYTHONPATH` 的設定（§8.4）。這些不是模板能控制的。
-6. **樣本數少。** 接力成功的輪次是 2 次，對照組每組 1 次，英文的隱性觸發每個工具 1 次。E5 每個工具成功 1 到 2 次。E6 每一格 1 次（`agy` 的接手 2 次）。沒有量測模型的變異。
+6. **樣本數少。** 接力成功的輪次是 2 次，對照組每組 1 次，英文的隱性觸發每個工具 1 次。E5 每個工具成功 1 到 2 次。E6 每一格 1 次（`agy` 的接手 2 次），改 `resume` 後的接手重測每個工具 1 次。沒有量測模型的變異。
 7. **沒有測的項目：** Copilot CLI；跨機器交接；很長的交接檔；兩個 agent 同時寫交接檔。
 8. **Codex 的非互動 MCP 要兩個單次參數（E5）。** 信任專案、核准工具都靠 `-c`，而 Codex 0.178 已把 `-c` 標成 Deprecated。之後的版本可能要改用設定檔或其他旗標。信任的鍵也要和 Codex 看到的路徑完全相同。
 9. **Claude Code 的 `-p` 會直接啟動 `.mcp.json` 的 server（E5）。** 這是官方文件寫的行為。對不信任的 repo 執行 `claude -p`，它的 server 也會啟動。自動化時可以用 `--strict-mcp-config`，或用 `disabledMcpjsonServers` 擋掉。
 10. **`agy` 沒有不呼叫模型的 MCP 檢查方法（E5）。** `agy mcp list` 不列工作區的 server。`xa doctor` 若要確認 `agy` 的 MCP 設定，只能檢查檔案本身。
 11. **E5 沒有測的項目：** 互動模式（Claude Code 的核准提示、Codex 的信任提示）；遠端（HTTP）server；`env` 與 `headers`；拿掉 Claude Code 的 `--allowedTools` 或 `agy` 的規則；Copilot CLI（[16](16-copilot-cli-local.md) C6 已驗證：未信任時略過 `.mcp.json`，加 `--trust-folder` 後可以呼叫）。
-12. **關閉交接檔的時機（E6）。** 兩個 skill 都沒有規定「關閉交接檔」與「commit」的先後。`agy` 先 commit。headless 模式下 commit 被拒，回合就結束，交接檔一直是 `open`。下一個 agent 會以為工作還沒做完。可以考慮在 `resume` 的最後一步寫「驗證通過後，先關閉交接檔，再做 commit 等其他動作」。沒有測。
-13. **agent 會不會自己 commit，模板沒有規定（E6）。** Claude Code 問使用者要不要 commit。Codex 沒有 commit（`.git/` 是唯讀）。`agy` 沒有被要求就 commit 了。要不要規定，由主 agent 決定。
+12. **關閉交接檔的時機（E6，已處理）。** 原本兩個 skill 都沒有規定「關閉交接檔」與「commit」的先後。`agy` 先 commit，headless 模式下 commit 被拒，回合就結束，交接檔一直是 `open`。主 agent 採用建議，`resume` 第 6 步改成先關閉交接檔。重測三個工具都在驗證通過後馬上關閉（§8.6）。每個工具只重測 1 次；`handoff` skill 的關閉段落沒有改。
+13. **agent 會不會自己 commit（E6，已處理）。** 第 1 次：Claude Code 問使用者，Codex 沒有 commit（`.git/` 是唯讀），`agy` 沒被要求就 commit。`resume` 第 5 步加了「只有專案規則或使用者要求時才 commit 或 push」。重測三個工具都沒有嘗試 commit（§8.6）。`handoff` skill 沒有這句。§8.2 的交接情境（改之前）三個工具都沒有嘗試 commit。
 14. **E6 沒有測的項目：** 其他中文說法（例如「先停在這裡」「繼續做」）；中英混合的 prompt；簡體中文；互動模式；Copilot CLI。
 
 ---
@@ -631,7 +672,12 @@ resume 的交接檔（`fixtures/handoff_step3_zh.md`）：
 | E6：`xa init` 的備份 | 沒有。都用 `--home` 指向沙盒內的假 home。真的 `~/.agents/xa/backups/` 不存在 |
 | E6：`agy` 在沙盒內 commit | 用沙盒的本機 git 身分，沒有用到使用者的身分。沙盒已刪除 |
 | E6：`~/.gemini/antigravity-cli/mcp/` | 沒有變化。只有測試前就有的 3 個資料夾 |
-| E6：`kit/tests/e2e/__pycache__/` 又出現。另一個 agent 用 Python 3.11 與 3.14 跑 pytest 時產生 | 已刪除。`kit/src/xa/__pycache__/` 也是它產生的，在它的範圍內，沒有動 |
+| E6：`kit/tests/e2e/__pycache__/` 又出現。另一個 agent 用 Python 3.11 與 3.14 跑 pytest 時產生 | 已刪除。`kit/src/xa/__pycache__/` 也是它產生的，在它的範圍內，沒有動。我執行 ruff 時產生的 `kit/tests/e2e/.ruff_cache/` 也已刪除 |
+| E6 重測（§8.6）：3 個 `%TEMP%/xa-e2e-e6-resume-*` 沙盒、1 個 venv | 已全部刪除 |
+| E6 重測：`~/.claude/projects/` 多了 1 個 `*xa-e2e-e6-resume-claude-*` 資料夾，只有空的 `memory/` | 刪除前列出確認，已刪除。資料夾總數回到 132 |
+| E6 重測：`agy` 的對話 1 個（`53172615…`） | 依指示沒有刪除。總數從 220 變成 223，另 2 個不是本測試建立的 |
+| E6 重測：Codex 的 session 檔 | 沒有新增。仍是 1453 個 |
+| E6 重測：`kit` 的單元測試（`cd kit && uv run pytest tests/unit -q`，加上 `PYTHONDONTWRITEBYTECODE=1` 與 `-p no:cacheprovider`） | 用既有的 `kit/.venv`。`uv.lock` 沒有變，也沒有寫入 `__pycache__` 或 `.pytest_cache` |
 
 沒有修改任何全域設定檔、全域 skills 目錄、信任清單。沒有讀取憑證檔。
 
@@ -639,11 +685,11 @@ resume 的交接檔（`fixtures/handoff_step3_zh.md`）：
 
 | 工具 | E1–E4 | E5 | E6 | 明細 |
 |---|---|---|---|---|
-| Claude Code | 11 | 2 | 2 | E1–E4：`haiku` 4 次（E1 兩次、E4 兩次）；`sonnet` 7 次（接力 3 次、對照組 3 次、隱性觸發 1 次）。E5：`haiku`，兩次測試各 1 次。E6：`sonnet`，交接、接手各 1 次 |
-| Codex | 6 | 2 | 2 | E1–E4：E1 兩次、接力 3 次、隱性觸發 1 次。E5：兩次測試各 1 次，第 1 次被核准政策擋下。E6：交接、接手各 1 次 |
-| `agy` | 6 | 4 | 3 | E1–E4：E1 兩次、接力 3 次、隱性觸發 1 次。E5：兩次測試各 2 次（主測試、對照組）。E6：交接 1 次；接手 2 次，第 1 次 `git add` 被拒 |
+| Claude Code | 11 | 2 | 3 | E1–E4：`haiku` 4 次（E1 兩次、E4 兩次）；`sonnet` 7 次（接力 3 次、對照組 3 次、隱性觸發 1 次）。E5：`haiku`，兩次測試各 1 次。E6：`sonnet`，交接 1 次，接手 2 次（改 `resume` 前後各 1 次） |
+| Codex | 6 | 2 | 3 | E1–E4：E1 兩次、接力 3 次、隱性觸發 1 次。E5：兩次測試各 1 次，第 1 次被核准政策擋下。E6：交接 1 次，接手 2 次（改 `resume` 前後各 1 次） |
+| `agy` | 6 | 4 | 4 | E1–E4：E1 兩次、接力 3 次、隱性觸發 1 次。E5：兩次測試各 2 次（主測試、對照組）。E6：交接 1 次；接手 3 次（第 1 次 `git add` 被拒，第 2 次允許 commit，改 `resume` 後 1 次） |
 
-合計：Claude Code 15 次、Codex 10 次、`agy` 13 次。
+合計：Claude Code 16 次、Codex 11 次、`agy` 14 次。
 
 不呼叫模型的指令：
 

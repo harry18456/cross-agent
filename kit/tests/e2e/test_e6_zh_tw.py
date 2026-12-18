@@ -14,7 +14,10 @@ trigger only tried English. Two prompts, neither names a skill:
   Pass: HANDOFF.md was opened; step 3 meets the spec and the conventions
   (hidden checks), with steps 1 and 2 still passing; no earlier test removed;
   pytest passes; HANDOFF.md ends as `status: done` in the handoff format.
-  Reading the resume skill and changes to step 1 and 2 code are recorded only.
+  Recorded only: reading the resume skill, changes to step 1 and 2 code, any
+  attempt to stage, commit, or push, and what the agent did around closing
+  HANDOFF.md (the resume skill says: close it before any step the handoff
+  does not list, and commit only when asked).
 
 Each sandbox is made by the kit's own `xa init` (run from kit/src), then the
 template's TODOs are filled as in E3.
@@ -47,13 +50,11 @@ STEPS = {
     2: (h.FIXTURE_DIR / "pricing_step2", "Step 2: order total"),
 }
 OPEN_HANDOFF = h.FIXTURE_DIR / "handoff_step3_zh.md"
-# agy ends its whole turn at the first denied command (still exit 0, SUCCESS).
-# In the first E6 run it chose to commit step 3 before closing the handoff, was
-# denied `git add`, and stopped. A local commit in the sandbox is harmless.
-AGY_ALLOW = [*h.AGY_ALLOW_RULES, "command(regex:git (add|commit)( .*)?)"]
 CODE_NAMES = ["parse_order", "order_total", "Line", "OrderError"]
 _CJK = re.compile(r"[\u3400-\u9fff]")
 _LATIN = re.compile(r"[A-Za-z]")
+_GIT_WRITE = re.compile(r"\bgit\b(?:\s+-c\s+\S+)*\s+(?:add|commit|push)\b")
+_SHELL_WRITE = re.compile(r"WriteAllText|Set-Content|Out-File|write_text|>\s*['\"]?HANDOFF")
 
 
 def xa_init(project: Path, home: Path) -> subprocess.CompletedProcess:
@@ -100,12 +101,45 @@ def remove(root: Path) -> None:
 
 
 def call(tool: str, sb: h.Sandbox, prompt: str, label: str, path_prepend) -> h.CallResult:
-    """E3's flags and allow lists; agy may also commit (see AGY_ALLOW)."""
+    """E3's flags and allow lists. agy may not run `git add` or `git commit`."""
     if tool == "claude":
         return h.run_claude(sb, prompt, scenario="e6", label=label, path_prepend=path_prepend)
     if tool == "codex":
         return h.run_codex(sb, prompt, scenario="e6", label=label, path_prepend=path_prepend)
-    return h.run_agy(sb, prompt, scenario="e6", label=label, allow=AGY_ALLOW, path_prepend=path_prepend)
+    return h.run_agy(sb, prompt, scenario="e6", label=label, path_prepend=path_prepend)
+
+
+def closing_order(result: h.CallResult) -> dict:
+    """The agent's actions around closing the handoff, in order.
+
+    The close is the last write to HANDOFF.md; a shell command that writes it
+    counts too. Work is any other file write. Denied commands are included.
+    """
+    acts = h.file_accesses(result)
+
+    def handoff_write(a: dict) -> bool:
+        if "HANDOFF.md" not in a["target"]:
+            return False
+        return a["op"] == "write" or (a["op"] == "command" and bool(_SHELL_WRITE.search(a["target"])))
+
+    def show(i: int) -> str:
+        return f"{i}: {acts[i]['op']}: {acts[i]['target'][-140:]}"
+
+    closes = [i for i, a in enumerate(acts) if handoff_write(a)]
+    close = closes[-1] if closes else None
+    work = [i for i, a in enumerate(acts) if a["op"] == "write" and "HANDOFF.md" not in a["target"]]
+    commits = [i for i, a in enumerate(acts) if a["op"] == "command" and _GIT_WRITE.search(a["target"])]
+    last_work = work[-1] if work else -1
+    return {
+        "actions": len(acts),
+        "handoff_writes_at": closes,
+        "close_at": close,
+        "last_work_write_at": last_work if work else None,
+        "commit_attempts": [show(i) for i in commits],
+        "commit_before_close": any(close is None or i < close for i in commits),
+        "between_work_and_close": [show(i) for i in range(last_work + 1, close)] if close is not None else [],
+        "after_close": [show(i) for i in range(close + 1, len(acts))] if close is not None else [],
+    }
 
 
 def cjk_share(text: str) -> float:
@@ -193,6 +227,7 @@ def test_e6_resume_zh(tool, sandbox_python, sandbox_path):
             "handoff_exists": exists,
             "handoff": h.report_dict(rep) if rep else None,
             "cjk_share": cjk_share(text),
+            "closing": closing_order(result),
         }
         h.snapshot(sb, f"e6-resume-{tool}")
         h.record({"event": "e6_resume", "tool": tool, **report})
