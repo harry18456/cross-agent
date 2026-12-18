@@ -154,6 +154,7 @@ git 怎麼看這個 junction（不呼叫模型）：
 |---|---|
 | 有 `.gitignore` | `git status --porcelain` 只列 `.agents/skills/*/SKILL.md`、`.gitignore`、`AGENTS.md`。`git check-ignore -v` 顯示 `.gitignore:2:.claude/skills` 與 `.gitignore:1:/HANDOFF.md` |
 | 沒有 `.gitignore` | git 把 junction 當一般目錄，列出 `.claude/skills/handoff/SKILL.md` 與 `.claude/skills/resume/SKILL.md`。`git add -A` 把它們存成一般檔（mode 100644），blob 和 `.agents/` 的那份相同。commit 之後，repo 內會有兩份 skill |
+| `.gitignore` 寫 `.claude/skills/`（結尾有 `/`） | 也忽略這個 junction：Git for Windows 2.45.1 把 junction 當成資料夾（實測，xa 第 3 批的實作時執行）。git 文件說結尾 `/` 的規則只比對資料夾（<https://git-scm.com/docs/gitignore>），所以在 symlink 上不一定成立；沒有在本機測 symlink。xa 因此不把這條規則當成已忽略，另外補上沒有 `/` 的 `.claude/skills` |
 
 ---
 
@@ -454,6 +455,25 @@ agy -p <prompt> --output-format stream-json --settings '{"permissions":{"allow":
 2. 信任的單次參數有陷阱：路徑格式要完全相同，路徑含 `.` 時點號寫法不能用。xa 若要提供範例，建議用 inline table。
 3. 新版的兩個行為這次沒有測到：`env`/`headers` 遮蔽（`.mcp.json` 沒有 `env`），以及既有條目的檢查（`.agents/` 原本是空的）。
 
+### 7.6 第 3 批的補充實測：Codex 設定檔的寫法
+
+xa 第 3 批修正（commit `b2f96e6`）實作時，用 Codex 0.178.0 與暫存的 `CODEX_HOME` 實測。只執行 `codex mcp list`，沒有呼叫模型。
+
+| 寫法 | 結果（實測） |
+|---|---|
+| 專案沒有被信任 | `codex mcp list` 顯示 `No MCP servers configured yet` |
+| `config.toml` 的 `[projects.'D:\…']` 表格：單引號字串、大寫磁碟代號、反斜線 | 專案被信任。兩個 `[projects.'…']` 表格可以並存 |
+| 已有 `[projects.'…']` 表格時，在最前面貼上行內的 `projects = {...}` | 解析失敗 |
+| 同上，貼在最後面 | 變成最後一個表格的鍵，專案沒有被信任 |
+| xa 區塊外的 `[mcp_servers.<X>.tools.<tool>]` 核准表，各種 TOML 引號寫法 | Codex 都接受 |
+| 只有 `[mcp_servers.ghost.tools.t]`，沒有 `ghost` 的定義 | 失敗：`failed to load bootstrap configuration`、`invalid transport in mcp_servers.ghost`，結束碼 1 |
+| 同上，但使用者層定義了 `ghost` | 可以用。Codex 疊加使用者層與專案層的設定 |
+
+xa 的對應（`b2f96e6`）：
+
+- §7.5 第 1、2 點已處理：`xa mcp` 的信任提醒改成 `[projects.'<路徑>']` 表格，路徑是實際 Codex home 的 `config.toml`。第 2 行說明核准表的寫法。
+- xa 允許區塊外的核准表。某個 server 以前由 xa 產生、現在不再產生，區塊外卻還留著它的 `tools` 表格時，xa 拒絕寫入。
+
 ---
 
 ## 8. E6：繁體中文的隱性觸發
@@ -706,6 +726,7 @@ resume 的交接檔（`fixtures/handoff_step3_zh.md`）：
 - `claude --version`、`codex --version`、`agy --version`、`agy --help`
 - `claude -p ... --output-format stream-json --verbose --debug-file`、`claude -p "/context"`、`claude mcp get`
 - `codex exec --json`、`codex debug prompt-input`、`codex sandbox`、`codex mcp list`、`codex mcp get`
+- §7.6：`codex mcp list`（Codex 0.178.0，暫存的 `CODEX_HOME`）
 - `agy -p ... --output-format stream-json`、`agy -p "/skills"`、`agy -p "/permissions" --output-format json`、`agy conversations list`、`agy mcp list`、`agy changelog`
 - `agy` 內附的文件：`~/.gemini/antigravity-cli/builtin/skills/agy-customizations/docs/mcp_servers.md`、`~/.gemini/antigravity-cli/builtin/skills/automation/SKILL.md`（`mcp(<server>/<tool>)` 規則）
 - `git status --porcelain`、`git check-ignore -v`、`git ls-files --stage`、`icacls`

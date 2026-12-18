@@ -48,3 +48,4 @@
 - `16` C6（已實測，離線模式）：Copilot CLI 讀 `.mcp.json` 的 stdio server 並能呼叫。`type` 與 `tools` 可以省略。
 - `18` §7（已實測）：Claude Code、Codex、`agy` 分別經由 `.mcp.json`、xa 產生的 `.codex/config.toml`、`.agents/mcp_config.json`，呼叫到同一個 stdio server。server 的紀錄有三個工具各自的 `initialize` 與 `tools/call`。
 - 對照組：拿掉產生的檔之後，Codex 與 `agy` 就找不到這個 server。
+- `18` §7.6（已實測）：Codex 接受區塊外的核准表，也接受 `[projects.'<路徑>']` 表格形式的信任設定。`xa mcp` 依此修改提醒（`b2f96e6`）。
