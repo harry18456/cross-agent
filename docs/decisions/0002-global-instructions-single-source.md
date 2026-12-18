@@ -52,4 +52,4 @@
 
 - `xa sync` 的單元測試（暫存的 home）。
 - `16` C8（已實測）：Copilot CLI 讀 `$COPILOT_HOME/copilot-instructions.md`。
-- 待做：`agy` 實際讀到 `~/.gemini/config/AGENTS.md`。
+- `19`（已實測）：`agy` 1.6.0 讀 `~/.gemini/config/AGENTS.md`，模型答對探針。

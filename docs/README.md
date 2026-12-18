@@ -22,6 +22,7 @@
 | Copilot CLI 的本機實測 | [research/16](research/16-copilot-cli-local.md) |
 | rulesync 的隔離試用 | [research/17](research/17-rulesync-trial.md) |
 | 模板的端到端實測 | [research/18](research/18-kit-e2e-verification.md) |
+| 全域層的暫時探針 | [research/19](research/19-global-layer-probes.md) |
 
 本檔其他章節仍是研究的整理，維持中性寫法。
 
@@ -47,6 +48,7 @@
 | [research/16-copilot-cli-local.md](research/16-copilot-cli-local.md) | Copilot CLI 的本機實測（離線模式） | 完成 |
 | [research/17-rulesync-trial.md](research/17-rulesync-trial.md) | rulesync 與 ai-rulez 的隔離試用 | 完成 |
 | [research/18-kit-e2e-verification.md](research/18-kit-e2e-verification.md) | 模板與交接 skill 的端到端實測：三棒接力 | 完成 |
+| [research/19-global-layer-probes.md](research/19-global-layer-probes.md) | 全域層的暫時探針：Claude 單一 skill junction、`agy` 全域指令檔 | 完成 |
 
 每份文件的規則：
 
@@ -214,6 +216,7 @@ Copilot CLI 內嵌 `@other.md`（實測，`16` C7）。`@[label](other.md)` 沒�
 - `COPILOT_CUSTOM_INSTRUCTIONS_DIRS` 指定的目錄內，文件只列出 `AGENTS.md` 與 `*.instructions.md` 兩種檔名。
   - 實測（`16` C10）：該目錄的 `AGENTS.md` 只列出路徑，不內嵌，適用範圍限該目錄。`*.instructions.md`（`applyTo: "**"`）整份內嵌。
 - Copilot CLI 讀 `$COPILOT_HOME/copilot-instructions.md`（實測，`16` C8）。`COPILOT_HOME` 預設是 `~/.copilot`。
+- `agy` 讀 `~/.gemini/config/AGENTS.md`（實測，`19`）。
 - 全域檔的引用行為沒有實測。專案層的結果見上表。
 
 ### Skills
@@ -225,7 +228,7 @@ Copilot CLI 內嵌 `@other.md`（實測，`16` C7）。`@[label](other.md)` 沒�
 | 讀 `.agents/skills/` | 否（實測） | 是（實測） | 是（實測） | 是（實測，`16`） |
 | 讀 `~/.agents/skills/` | 否（實測） | 是（實測） | 是，1.5.16 起（實測） | 是；設了 `COPILOT_HOME` 時不讀（實測，`16`） |
 | 讀專案的 `.claude/skills/` | 是（實測） | 否（實測） | 否（實測）；可用 `.agents/skills.json` 指過去（實測） | 是（實測，`16`） |
-| 讀 `~/.claude/skills/` | 是 | 否 | 否 | 否（實測，`16`） |
+| 讀 `~/.claude/skills/` | 是；單一 skill junction 也列出（實測，`19`） | 否 | 否 | 否（實測，`16`） |
 | 整個 skills 目錄是 junction | 跟隨（實測） | 跟隨（實測） | 跟隨（實測） | 跟隨（實測，`16`） |
 | 單一 skill 資料夾是 junction | 跟隨（實測） | 跟隨（實測） | **不列出（實測）** | 跟隨（實測，`16`） |
 | skill 資料夾是 symlink | 是 | 是 | 文件沒有記載 | 文件沒有記載 |
@@ -249,7 +252,7 @@ Copilot CLI 內嵌 `@other.md`（實測，`16` C7）。`@[label](other.md)` 沒�
 <專案>/.claude/skills  →  <專案>/.agents/skills   目錄 junction
 ```
 
-Claude Code、Codex、`agy` 都列出同一個 skill。Copilot CLI 也只列出 1 次（實測，`16` C5）。全域目錄的同一種配置沒有測。
+Claude Code、Codex、`agy` 都列出同一個 skill。Copilot CLI 也只列出 1 次（實測，`16` C5）。全域目錄改用單一 skill 的 junction（實體在 `~/.agents/skills/`），Claude Code 與 `agy` 都列出（實測，`19`）。
 
 ### MCP 設定
 
@@ -671,7 +674,7 @@ Hooks 與 subagent 定義沒有標準。Agent Plugins 1.0.0 明文排除這兩�
 
 1. GitHub Copilot CLI 的模型回答與 skill 執行。載入行為已在 `16` 實測。
 2. MCP 設定（Copilot CLI 除外）、記憶、hooks、subagent、plugin。
-3. 全域目錄的 junction。
+3. 全域目錄的 junction：只實測了 Claude Code 的單一 skill junction（`19`）。
 4. `agy` 與 Copilot CLI 的全域指令檔引用；任何工具的跨目錄引用。
 5. symlink 形式的指令檔與 skill。
 6. 第二輪提到的所有產品。codebus 除外。
@@ -689,7 +692,7 @@ Hooks 與 subagent 定義沒有標準。Agent Plugins 1.0.0 明文排除這兩�
 
 1. 第一輪的實測只涵蓋「工具有沒有載入檔案、有沒有列出 skill」。第二階段的 `18` 測了 skill 的執行與三棒接力。記憶與 session 轉移沒有實測。
 2. 這台機器沒有安裝 Copilot CLI。`16` 用 npx 執行 1.0.128，在離線模式實測載入行為。這台機器登入的 GitHub 帳號不能使用 Copilot CLI（403），所以沒有真實模型的回答。
-3. 實測只做了專案層。全域層的測試需要修改全域設定，所以沒有做。
+3. 全域層只做了暫時的探針（`19`）：建立、檢查，15 秒內移除。沒有長期修改全域設定。
 4. `agy` 在測試中從 1.5.21 自動更新到 1.5.30。實測結果屬於 1.5.30。
 5. 這個領域變化很快。第一輪事實的日期是 2026-12-14。第二輪是 2026-12-14 或 2026-12-17，各檔有標。
 6. 彙整階段更正了研究檔之間的矛盾，也更正了和實測不符的說法。更正處在原檔內有「彙整階段」標記，清單在 `09` §8。

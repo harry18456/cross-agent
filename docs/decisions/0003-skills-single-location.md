@@ -46,4 +46,4 @@
 - `xa skills` 的單元測試（暫存的 home）。
 - `16` C5（已實測）：專案層的 `.claude/skills` junction 不會讓 Copilot CLI 重複列出 skill。
 - `16` §1.4（已實測）：設了 `COPILOT_HOME` 時，Copilot CLI 不讀 `~/.agents/skills/`。這是上面列的風險。
-- 待做：全域層的單一 skill junction 在 Claude Code 的實測。專案層已在 `09` 實測。
+- `19`（已實測）：Claude Code 2.1.352 把 `~/.claude/skills/` 底下的單一 skill junction 列為 `User` 層 skill。`agy` 1.6.0 列出 `~/.agents/skills/` 的 skill。專案層已在 `09` 實測。
