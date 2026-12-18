@@ -1,0 +1,36 @@
+# 決策紀錄
+
+這個資料夾記錄第二階段（決定與實作）的決定。
+
+- 研究的事實在 `../research/`。總索引在 `../README.md`。
+- 2026-12-18 起，使用者把決定交給主 agent。主 agent 依研究結果決定，subagent 實作與測試，主 agent 判斷結果可不可以接受。
+- 每份決定都有：決定、原因、不選的做法、代價與風險、驗證方式。
+- 狀態的意思：
+  - 已決定：寫好決定與原因。
+  - 已實作：`kit/` 有對應的程式，並有單元測試。
+  - 已實測：用真的 CLI 確認過。
+
+## 一覽
+
+| 編號 | 決定 | 對應的問題 | 狀態 |
+|---|---|---|---|
+| [0001](0001-project-instructions-agents-md.md) | 專案層只用 `AGENTS.md` | 問題 1 | 已決定 |
+| [0002](0002-global-instructions-single-source.md) | 全域指令：一份來源，寫到四個工具 | 問題 2 | 已決定 |
+| [0003](0003-skills-single-location.md) | 共用 skills 的實體放在 `~/.agents/skills/` | 問題 3 | 已決定 |
+| [0004](0004-knowledge-in-repo-docs.md) | 知識放在 repo 的 `docs/`，`AGENTS.md` 當地圖 | 問題 4 | 已決定 |
+| [0005](0005-handoff-file-and-skills.md) | 任務交接：`.agents/HANDOFF.md` 加兩個 skill | 問題 5 | 已決定 |
+| [0006](0006-code-navigation-builtin-search.md) | 程式碼導航：用內建搜尋，不加共用索引 | 問題 6 | 已決定 |
+| [0007](0007-multi-agent-terminal-optional.md) | 多 agent 終端機：選用 | 問題 7 | 已決定 |
+| [0008](0008-mcp-config-single-source.md) | MCP 設定：專案層以 `.mcp.json` 為來源 | 範圍較小的問題 1 | 已決定 |
+
+## 合起來的樣子
+
+| 要共用的東西 | 放在哪裡 | 四個工具怎麼讀到 |
+|---|---|---|
+| 專案規則與知識地圖 | 專案的 `AGENTS.md` | 直接讀 |
+| 專案知識 | 專案的 `docs/` | 依 `AGENTS.md` 的地圖讀 |
+| 進行中的任務 | 專案的 `.agents/HANDOFF.md` | `handoff`、`resume` 兩個 skill，加上 `AGENTS.md` 的規則 |
+| 專案 skills | 專案的 `.agents/skills/` | Claude 經由 `.claude/skills` junction，其他直接讀 |
+| 專案 MCP server | 專案的 `.mcp.json` | Codex 與 `agy` 讀 `xa mcp` 產生的檔 |
+| 個人規則 | `~/.agents/instructions/shared.md` | `xa sync` 寫到四個工具各自的位置 |
+| 個人 skills | `~/.agents/skills/` | Claude 經由單一 skill 的 junction，其他直接讀 |

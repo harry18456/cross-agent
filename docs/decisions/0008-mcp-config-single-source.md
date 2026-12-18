@@ -1,0 +1,39 @@
+# 0008 MCP 設定：專案層以 .mcp.json 為來源
+
+- 狀態：已決定
+- 日期：2026-12-19
+- 對應：`../README.md`「範圍較小的問題」第 1 點
+
+## 決定
+
+1. 專案層的 MCP server 只寫在 `.mcp.json`。
+2. `xa mcp` 由它產生兩個檔：
+   - `.codex/config.toml` 內的一個標記區塊。區塊外不動。
+   - `.agents/mcp_config.json`（`agy` 用）。
+3. Claude Code 與 Copilot CLI 直接讀 `.mcp.json`。
+4. 產生的檔案進 git。clone 之後不必先執行 xa。
+5. 使用者層的 MCP 設定不由 xa 管理。
+   - Claude Code、Codex、Copilot CLI：用各自的 `mcp add` 指令。
+   - `agy`：編輯 `~/.gemini/config/mcp_config.json`。
+
+## 原因
+
+| 事實 | 來源 |
+|---|---|
+| MCP 的 client 設定檔沒有標準。提案 SEP-2633 沒有合併 | README「MCP 設定」 |
+| 只有 Claude Code 與 Copilot CLI 共用 `.mcp.json` | README「共用程度總表」 |
+| Codex 讀 `.codex/config.toml`，`agy` 讀 `.agents/mcp_config.json` | README「MCP 設定」 |
+| Claude Code 的使用者層 MCP 設定在 `~/.claude.json`。local 層也在同一個檔，依專案路徑存在 `projects` 底下 | `01` §6 |
+
+- `~/.claude.json` 混合多種設定。由外部工具改寫它，容易誤改其他設定。所以使用者層交給各工具自己的指令。
+
+## 代價與風險
+
+- Codex 只在專案被 trusted 時讀 `.codex/config.toml`。
+- SSE server 無法同步到 Codex 與 `agy`。xa 會略過並警告。
+- 環境變數的展開規則各工具不同。值含 `${` 時，xa 會警告。
+
+## 驗證
+
+- `xa mcp` 的單元測試。產生的 TOML 用 `tomllib` 解析確認。
+- 待做：三個工具實際看到同一個 server。
