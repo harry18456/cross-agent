@@ -15,14 +15,14 @@
 | 編號 | 決定 | 對應的問題 | 狀態 |
 |---|---|---|---|
 | [0001](0001-project-instructions-agents-md.md) | 專案層只用 `AGENTS.md` | 問題 1 | 已實測 |
-| [0002](0002-global-instructions-single-source.md) | 全域指令：一份來源，寫到四個工具 | 問題 2 | 已決定 |
-| [0003](0003-skills-single-location.md) | 共用 skills 的實體放在 `~/.agents/skills/` | 問題 3 | 已決定 |
-| [0004](0004-knowledge-in-repo-docs.md) | 知識放在 repo 的 `docs/`，`AGENTS.md` 當地圖 | 問題 4 | 已決定 |
+| [0002](0002-global-instructions-single-source.md) | 全域指令：一份來源，寫到四個工具 | 問題 2 | 已實作 |
+| [0003](0003-skills-single-location.md) | 共用 skills 的實體放在 `~/.agents/skills/` | 問題 3 | 已實作 |
+| [0004](0004-knowledge-in-repo-docs.md) | 知識放在 repo 的 `docs/`，`AGENTS.md` 當地圖 | 問題 4 | 已實測 |
 | [0005](0005-handoff-file-and-skills.md) | 任務交接：根目錄的 `HANDOFF.md` 加兩個 skill | 問題 5 | 已實測 |
 | [0006](0006-code-navigation-builtin-search.md) | 程式碼導航：用內建搜尋，不加共用索引 | 問題 6 | 已決定 |
 | [0007](0007-multi-agent-terminal-optional.md) | 多 agent 終端機：選用 | 問題 7 | 已決定 |
 | [0008](0008-mcp-config-single-source.md) | MCP 設定：專案層以 `.mcp.json` 為來源 | 範圍較小的問題 1 | 已實測 |
-| [0009](0009-own-tool-not-generator.md) | 同步工具：用自己的小工具 xa，不用 rulesync | `0002`、`0003`、`0008` 的實作 | 已決定 |
+| [0009](0009-own-tool-not-generator.md) | 同步工具：用自己的小工具 xa，不用 rulesync | `0002`、`0003`、`0008` 的實作 | 已實作 |
 | [0010](0010-project-layer-first.md) | 範圍：以專案層為主，全域層選用 | 使用者的問題：影響全域還是專案 | 已決定 |
 
 ## 合起來的樣子

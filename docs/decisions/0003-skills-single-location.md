@@ -1,6 +1,6 @@
 # 0003 共用 skills：實體放在 ~/.agents/skills/
 
-- 狀態：已決定
+- 狀態：已實作
 - 日期：2026-12-19
 - 對應：`../README.md`「開放問題」問題 3
 
@@ -43,7 +43,8 @@
 
 ## 驗證
 
-- `xa skills` 的單元測試（暫存的 home）。
+- `xa skills` 的單元測試（暫存的 home）：`kit/src/xa/skills.py`、`kit/tests/unit/test_skills.py`（commit `5261ffd`）。
+- 專案層的 `.claude/skills` junction 由 `xa init` 建立，E2 已實測（`18` §4）。`xa skills share` 沒有在真的 home 執行過。
 - `16` C5（已實測）：專案層的 `.claude/skills` junction 不會讓 Copilot CLI 重複列出 skill。
 - `16` §1.4（已實測）：設了 `COPILOT_HOME` 時，Copilot CLI 不讀 `~/.agents/skills/`。這是上面列的風險。
 - `19`（已實測）：Claude Code 2.1.352 把 `~/.claude/skills/` 底下的單一 skill junction 列為 `User` 層 skill。`agy` 1.6.0 列出 `~/.agents/skills/` 的 skill。專案層已在 `09` 實測。
