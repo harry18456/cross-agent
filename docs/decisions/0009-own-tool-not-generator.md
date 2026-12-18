@@ -1,0 +1,54 @@
+# 0009 同步工具：用自己的小工具 xa，不用 rulesync
+
+- 狀態：已決定
+- 日期：2026-12-19
+- 對應：`0002`、`0003`、`0008` 的實作方式
+
+## 決定
+
+1. 用這個 repo 的 `xa` 實作 `0002`、`0003`、`0008`。它只用 Python 標準函式庫。
+2. 不用 rulesync 或 ai-rulez 管理使用者層的檔案。
+3. xa 的安全設計：
+   - 只新增檔案，或只改標記區塊。使用者手寫的檔案一律拒絕覆寫。
+   - 修改或刪除前備份到 `~/.agents/xa/backups/`。
+   - 每個會改東西的指令都有 `--dry-run`。`sync` 有 `--remove` 可以完整撤銷。
+   - 移除 junction 時只移除連結，不碰目標的內容。
+
+## 原因
+
+`17` 在隔離的假 home 試用了 rulesync 50.0.0 與 ai-rulez 5.18.0：
+
+| 事實 | 位置 |
+|---|---|
+| rulesync 的 global 模式預設整份覆蓋 4 個指令檔：`~/.claude/CLAUDE.md`、`~/.codex/AGENTS.md`、`~/.gemini/GEMINI.md`、`~/.copilot/copilot-instructions.md` | `17` §3.2 |
+| 4 個 MCP 設定檔裡，別人設定的 server 被移除。`~/.codex/config.toml` 的註解行也消失 | `17` §3.2 |
+| `preserveUnmanagedRuleContent` 在第一次 generate 時仍整份取代 | `17` §5.1 |
+| `--delete` 刪掉 5 個別人的 skill 目錄，包含 `~/.claude/scheduled-tasks/` 底下的一個 | `17` §4 |
+| 在 Windows，`--delete` 會清掃 junction 指向的目錄 | `17` §6.1 |
+| 2026-12-08 到 12-15 發了 7 個 major 版（44 到 50） | `17` §6 |
+| rulesync 要求 Node 22.22.0 以上。這台機器是 22.13.1 | `17` §6 |
+| ai-rulez 遇到手寫的 `AGENTS.md` 會拒絕覆蓋。`--user` 模式跳過已存在的指令檔 | `17` §7 |
+
+- 使用者層的檔案是使用者每天在用的設定。覆寫或刪除它們的工具，即使有保留選項，風險也太高。
+- ai-rulez 不覆寫，比較安全。但它跳過已存在的檔案，所以解決不了「已有手寫檔案時，加入共用內容」這個需求。
+- 我們需要的功能很少：寫一份 Markdown、管理 junction、轉換一個 JSON。自己寫的程式碼量小，可以完整測試。
+
+## 不選的做法
+
+- **rulesync 的 global 模式。** 原因見上表。
+- **rulesync 的專案模式。** 預設把同一份 rule 寫成 3 份完整複本（`17` §2.2）。`0001` 已決定專案只用 `AGENTS.md`，不需要產生器。
+
+## 什麼時候重新檢討
+
+- 要支援更多工具（例如 Cursor、Windsurf），或要同步 commands、subagents、hooks。
+- 這時考慮 rulesync 的專案模式：固定版本、per-target 設定只留 `AGENTS.md`、開 `preserveUnownedSkills`、不在使用者層使用。
+
+## 代價與風險
+
+- xa 由這個 repo 維護。各工具改變讀檔位置時，要自己更新 xa。
+- xa 只支援四個目標工具。
+
+## 驗證
+
+- `17`：rulesync 與 ai-rulez 的隔離試用。
+- xa 的單元測試與程式碼審查。

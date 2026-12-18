@@ -20,7 +20,7 @@
 | 決定與原因 | [decisions/](decisions/README.md) |
 | 實作：`xa` 小工具、專案模板、`handoff` 與 `resume` skill | `../kit/` |
 | Copilot CLI 的本機實測 | `research/16`（進行中） |
-| rulesync 的隔離試用 | `research/17`（進行中） |
+| rulesync 的隔離試用 | [research/17](research/17-rulesync-trial.md) |
 | 模板的端到端實測 | `research/18`（進行中） |
 
 本檔其他章節仍是研究的整理，維持中性寫法。
@@ -45,7 +45,7 @@
 | [research/14-product-integrated-context.md](research/14-product-integrated-context.md) | 整合在產品裡的共用 context：多 agent 終端機、各家平台 | 完成 |
 | [research/15-landscape-scan.md](research/15-landscape-scan.md) | 廣度掃描：找出前面沒有涵蓋的做法家族 | 完成 |
 | research/16-copilot-cli-local.md | Copilot CLI 的本機實測 | 進行中 |
-| research/17-rulesync-trial.md | rulesync 的隔離試用 | 進行中 |
+| [research/17-rulesync-trial.md](research/17-rulesync-trial.md) | rulesync 與 ai-rulez 的隔離試用 | 完成 |
 | research/18-kit-e2e-verification.md | 模板與交接 skill 的端到端實測 | 進行中 |
 
 每份文件的規則：

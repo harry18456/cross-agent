@@ -40,7 +40,7 @@
   - Codex 做不到。
   - `agy` 與 Copilot 的全域引用沒有實測。
 - **寫進 `~/.gemini/config/rules/`。** frontmatter 寫錯時會被靜默丟棄。
-- **rulesync 的 global 模式。** 見 `0009`。
+- **rulesync 的 global 模式。** 它預設整份覆蓋使用者的指令檔（`17`）。見 `0009`。
 
 ## 代價與風險
 
