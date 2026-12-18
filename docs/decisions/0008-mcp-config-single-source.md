@@ -2,6 +2,7 @@
 
 - 狀態：已決定
 - 日期：2026-12-19
+- 修訂：2026-12-19。依程式碼審查，加入機密與 `agy` 檔的歸屬規則。
 - 對應：`../README.md`「範圍較小的問題」第 1 點
 
 ## 決定
@@ -11,8 +12,13 @@
    - `.codex/config.toml` 內的一個標記區塊。區塊外不動。
    - `.agents/mcp_config.json`（`agy` 用）。
 3. Claude Code 與 Copilot CLI 直接讀 `.mcp.json`。
-4. 產生的檔案進 git。clone 之後不必先執行 xa。
-5. 使用者層的 MCP 設定不由 xa 管理。
+4. 產生的檔案預設進 git。clone 之後不必先執行 xa。
+   - 例外：`.mcp.json` 被 git 忽略，而且有直接寫入的 `env` 或 `headers` 值（例如 token）時，兩個輸出檔也必須被忽略。否則 xa 拒絕執行，避免把機密複製到會提交的檔。
+   - xa 印出 diff 時，`env` 與 `headers` 的值一律遮成 `***`。
+5. `.agents/mcp_config.json` 不能放標記，xa 以 server 名稱判斷條目歸屬。
+   - 和 `.mcp.json` 同名的條目，依 `.mcp.json` 重新產生。
+   - 其他條目讓 xa 拒絕執行。加 `--prune` 才刪除它們（有備份）。
+6. 使用者層的 MCP 設定不由 xa 管理。
    - Claude Code、Codex、Copilot CLI：用各自的 `mcp add` 指令。
    - `agy`：編輯 `~/.gemini/config/mcp_config.json`。
 

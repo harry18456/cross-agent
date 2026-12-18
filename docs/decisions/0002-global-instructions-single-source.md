@@ -2,6 +2,7 @@
 
 - 狀態：已決定
 - 日期：2026-12-19
+- 修訂：2026-12-19。依程式碼審查，加入環境變數的處理，並寫明 `--remove` 的限制。
 - 對應：`../README.md`「開放問題」問題 2
 
 ## 決定
@@ -17,7 +18,9 @@
 | Copilot CLI | `~/.copilot/copilot-instructions.md` | 標記區塊 |
 
 3. 只給某個工具用的規則，留在那個工具原本的檔案。xa 不碰它們。
-4. 來源不能有 frontmatter，也不能有 `@` 引用行。
+4. 來源不能有 frontmatter，也不能有 `@` 引用（行首或行內）。xa 遇到時拒絕執行。
+5. 沒有指定 `--home` 時，Codex 與 Copilot 的目標跟隨 `CODEX_HOME`、`COPILOT_HOME`。
+6. Codex 的 `AGENTS.override.md` 有內容時，Codex 不讀 `AGENTS.md`。xa 會警告。
 
 ## 原因
 
@@ -32,7 +35,7 @@
 | Copilot CLI 讀 `~/.copilot/copilot-instructions.md` | `04` |
 
 - 只新增檔案或標記區塊，不覆寫使用者手寫的內容。
-- 修改前先備份。`xa sync --remove` 可以完整移除。
+- 修改前先備份。`xa sync --remove` 移除 xa 寫入的內容。原本是空檔的會被刪除，原本沒有結尾換行的會多一個換行（`kit/README.md`）。
 
 ## 不選的做法
 
