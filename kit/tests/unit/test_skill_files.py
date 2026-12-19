@@ -203,6 +203,62 @@ def test_share_still_shares_a_skill_whose_skill_md_is_a_real_symlink(home, tmp_p
     assert [f["code"] for f in data["findings"]].count("skill-md-symlink") == 1
 
 
+# --- after the sixth review: a SKILL.md that is a relative symlink out of its skill folder ------------------
+# share and unshare move the folder. A relative link is resolved from the folder that holds it, so it points
+# somewhere else after the move. xa does not follow SKILL.md, so it refuses before it moves anything.
+
+
+@pytest.mark.parametrize("extra", [(), ("--dry-run",)])
+def test_share_refuses_a_skill_md_that_is_a_relative_link_out_of_the_folder(home, monkeypatch, run_xa, extra):
+    folder = make_skill(claude(home), "rs")
+    pretend_unfollowed_symlink(monkeypatch, folder / "SKILL.md", os.path.join("..", "..", "bodies", "rs.md"))
+    before = tree_snapshot(home)
+    code, _out, err = run_xa("skills", "share", "rs", *extra)
+    assert code == 2
+    assert "relative" in err and "SKILL.md" in err
+    assert tree_snapshot(home) == before
+
+
+def test_share_still_moves_a_skill_md_that_links_inside_the_folder(home, monkeypatch, run_xa):
+    folder = make_skill(claude(home), "rs", extra={"docs/real.md": "body\n"})
+    pretend_unfollowed_symlink(monkeypatch, folder / "SKILL.md", os.path.join("docs", "real.md"))
+    code, out, _err = run_xa("skills", "share", "rs", "--dry-run")
+    assert code == 0
+    assert "move" in out
+
+
+def test_unshare_refuses_a_skill_md_that_is_a_relative_link_out_of_the_folder(home, monkeypatch, run_xa):
+    real = make_skill(agents(home), "rs")
+    make_link(claude(home) / "rs", real)
+    pretend_unfollowed_symlink(monkeypatch, real / "SKILL.md", os.path.join("..", "..", "bodies", "rs.md"))
+    code, _out, err = run_xa("skills", "unshare", "rs", "--dry-run")
+    assert code == 2
+    assert "relative" in err and "SKILL.md" in err
+
+
+def test_share_refuses_a_real_relative_skill_md_link_and_moves_nothing(home, tmp_path, run_xa):
+    if not symlinks_supported(tmp_path):
+        pytest.skip("this machine cannot create symlinks")
+    body = write(tmp_path / "bodies" / "rs.md", skill_text("rs"))
+    folder = claude(home) / "rs"
+    folder.mkdir(parents=True)
+    os.symlink(os.path.relpath(body, folder), folder / "SKILL.md")
+    code, _out, err = run_xa("skills", "share", "rs")
+    assert code == 2
+    assert "relative" in err
+    assert (folder / "SKILL.md").read_text(encoding="utf-8") == skill_text("rs")
+    assert not os.path.lexists(agents(home) / "rs")
+
+
+def test_skill_md_symlink_warning_does_not_say_the_file_reads_fine(home, monkeypatch, run_xa):
+    folder = make_skill(agents(home), "demo")
+    pretend_unfollowed_symlink(monkeypatch, folder / "SKILL.md", "elsewhere/SKILL.md")
+    _code, data = status_json(run_xa)
+    found = next(f for f in data["findings"] if f["code"] == "skill-md-symlink")
+    assert "does not follow" in found["message"]
+    assert "reads fine" not in found["message"]
+
+
 # --- xa doctor ---------------------------------------------------------------------------------------
 
 

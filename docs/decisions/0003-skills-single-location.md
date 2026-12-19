@@ -17,7 +17,7 @@
    - `status`：列出重複、內容不同、失效的 junction。
 6. Claude Code 的設定資料夾被 `CLAUDE_CONFIG_DIR` 搬動時，連結放在 `<該資料夾>/skills/<name>`。規則和 `0002` 第 5 點相同。原因：設了之後，Claude Code 只從那裡讀使用者層的 skill（`22` §3，已實測）。
 7. skill 資料夾裡必須有檔名完全是 `SKILL.md` 的檔。只差大小寫時（例如 `skill.md`），`share` 與 `link` 拒絕，並建議改名。原因：Codex 用完整檔名比對（`20` §3.4，原始碼），而且三個工具在 Linux 都不把 `skill.md` 當成 skill（`23` §3.4、§4.3、§5.2，已實測）。
-8. `SKILL.md` 本身是 symlink 檔時，`xa doctor` 與 `xa skills status` 發 warning，但不拒絕。原因：Codex 不列出這種 skill（`23` §4.2，已實測）；Claude Code 與 Copilot CLI 沒有測。xa 自己只連結整個資料夾，不受影響。
+8. `SKILL.md` 本身是 symlink 檔時，`xa doctor` 與 `xa skills status` 發 warning，但不拒絕。原因：Codex 不列出這種 skill（`23` §4.2，已實測）；Claude Code 與 Copilot CLI 沒有測。xa 不跟隨這個連結，所以不知道它指向的檔讀不讀得到。`link` 只連結整個資料夾，不受影響。`share` 與 `unshare` 會搬資料夾：`SKILL.md` 是相對路徑的 symlink、而且路徑用 `..` 離開 skill 資料夾時，搬移後它會指到別處，所以這兩個指令在搬移前拒絕（exit 2，`--dry-run` 也一樣）。指向絕對路徑或資料夾內的連結照常搬移。
 
 ## Linux 與 macOS 的連結（2026-12-19 補充）
 

@@ -295,7 +295,7 @@ codex exec -c 'projects={"<絕對路徑>"={trust_level="trusted"}}' \
   - `share` 與 `link` 真的會拒絕時（見 `xa skills link`），warning 才這樣說，也不建議會被拒絕的指令。其他組合（例如 `~/.codex/skills/demo` 與 `~/.agents/skills/Demo`）只發 warning，照常建議 `xa skills link`。
   - 只比較 A 到 Z 的大小寫，其他字元必須完全相同（例如 `ſ` 不等於 `s`）。
 - skill 資料夾裡只差大小寫的 `SKILL.md`（例如 `skill.md`）發 warning（`skill-md-case`）：Linux 上的工具看不到這個 skill，Codex 也用完整檔名比對（研究 `20` §3.4）。這種資料夾不算 skill，`share` 與 `link` 拒絕它，請改名成 `SKILL.md`。
-- `~/.agents/skills/<名稱>/SKILL.md` 或 `~/.claude/skills/<名稱>/SKILL.md` 本身是 symlink 時發 warning（`skill-md-symlink`），內容同 `doctor`。只發 warning，`share` 與 `link` 照常執行。xa 建立的資料夾連結不算。
+- `~/.agents/skills/<名稱>/SKILL.md` 或 `~/.claude/skills/<名稱>/SKILL.md` 本身是 symlink 時發 warning（`skill-md-symlink`），內容同 `doctor`。xa 不跟隨這個連結，所以不知道它指向的檔讀不讀得到。`link` 照常執行。`share` 與 `unshare` 會搬資料夾：連結是相對路徑、而且用 `..` 離開 skill 資料夾時，搬移後它會指到別處，所以這兩個指令在搬移前拒絕（exit 2）。修法：把 `SKILL.md` 換成一般檔案，或把連結改成絕對路徑。xa 建立的資料夾連結不算。
 - 有 error 時結束代碼是 1。
 
 ### `xa skills share NAME`
@@ -439,7 +439,9 @@ xa 的設計對象是你自己的 repo，以及從可信來源 `git clone` 的 r
 - 專案的 `.gitignore` 本身是 symlink 時，git 不讀它，`xa init` 每執行一次就再補一次同樣的行。
 - 較深的 `.gitignore`（例如 `.claude/.gitignore`）讀不到時，xa 改用只做整行比對的讀法，可能多補一行。
 - 在 Windows 上，`.gitignore` 的判斷不分大小寫。規則寫成 `handoff.md` 時，xa 判斷已忽略而不補行；Linux 的隊友 clone 後，`HANDOFF.md` 不會被忽略。
-- `skill-name-case` 只比 A 到 Z 的大小寫。`É` 與 `é` 這類名稱在 Windows 與 macOS 也會衝突，xa 偵測不到。
+- `skill-name-case` 只比 A 到 Z 的大小寫。`É` 與 `é` 這類名稱在 Windows 與 macOS 也會衝突，xa 偵測不到。`xa skills link` 的「名稱必須完全相同」也一樣：磁碟上是 `CAFÉ` 時，`xa skills link café` 會成功，連結的名稱是 `café`。
+- xa 不跟隨 `SKILL.md` 的 symlink。連結已經失效時，`xa skills status` 仍把那個資料夾列為 skill，`xa skills link` 也會連結它，但工具讀不到。
+- skill 資料夾可以進入、但不能列出內容時（例如權限是 0311），`xa skills status` 不列出它，也不發任何訊息。
 - 加了 `--home`、而專案在真的家目錄底下時，`xa doctor` 往上檢查 `CLAUDE.md` 會把真的 `~/.claude/CLAUDE.md` 報成 `claude-md-shadows-agents-md`。它只檢查，不寫入。
 
 沒有實測的環境：
@@ -454,6 +456,9 @@ xa 的設計對象是你自己的 repo，以及從可信來源 `git clone` 的 r
 - Windows 與 WSL 是兩個家目錄。在 Windows 執行的 xa 寫的檔，WSL 內的工具讀不到，反過來也一樣。
 - 在 WSL 設 `CODEX_HOME=/mnt/c/...` 來共用 Codex 設定時，兩邊的 xa 會寫同一個 `AGENTS.md`；兩邊的 `shared.md` 不同時會互相覆蓋。
 - `CLAUDE_CONFIG_DIR` 是空字串、或寫在 managed settings 時，Claude Code 的行為沒有測過。xa 把空字串當成沒有設定，也不讀 managed settings。
+- 在 Linux、macOS 上，Claude Code 的 `settings.json` 把 `CLAUDE_CONFIG_DIR` 寫成含 NUL 或不成對 surrogate 的字串時，xa 的每個指令都以 traceback 結束。Windows 上 xa 回報資料夾不存在。
+- `settings.json` 把 `CLAUDE_CONFIG_DIR` 寫成 `\\?\C:\...` 這種本機路徑時，xa 把它當成網路路徑而拒絕。寫成 `C:\...` 就可以。
+- `settings.json` 有 UTF-8 BOM 時，xa 照樣讀它並跟隨 `CLAUDE_CONFIG_DIR`。Claude Code 接不接受有 BOM 的 `settings.json` 沒有測過。
 - agy 不列出本身是連結的 skill 資料夾：只在 Windows 實測過（agy 1.5.30），所以相關的訊息標明 `(tested on Windows)`。
 - `SKILL.md` 本身是 symlink 時，Claude Code 與 Copilot CLI 會不會列出那個 skill 沒有測過。
 

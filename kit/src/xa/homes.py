@@ -128,7 +128,7 @@ def folder_problem(tool: str, value: str, origin: str | None = None) -> str | No
     if not os.path.isdir(value):
         if os.path.exists(value):
             return f"it is not a folder, so {name} cannot read its files there."
-        return f"the folder does not exist ({name} does not create it, and xa does not either)."
+        return "the folder does not exist, and xa does not create it."
     return None
 
 

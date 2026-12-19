@@ -141,7 +141,7 @@ def skill_md_symlink(shown: str) -> Finding:
         "warning",
         "skill-md-symlink",
         f"{shown} is a symlink. Codex does not list a skill whose SKILL.md is a symlink, and nothing else tells "
-        "you: the file reads fine through the link.",
+        "you. xa does not follow the link, so it does not know whether the file behind it is readable.",
         "Replace SKILL.md with a regular file (a copy of what it points to), or link the whole skill folder "
         "instead.",
     )
@@ -162,6 +162,30 @@ def _check_skill_file(folder: Path, shown: str, what: str) -> None:
             f"not list the skill, and on Linux no tool does. Rename it to {SKILL_FILE}, then run the command again."
         )
     raise XaError(f"{shown} is not {what} with {SKILL_FILE}")
+
+
+def _check_skill_md_stays(folder: Path, shown: str, s_to: str) -> None:
+    """Refuse to move a skill whose SKILL.md is a relative symlink that leaves the skill folder.
+
+    The system resolves a relative link from the folder that holds it, so the link points
+    somewhere else after the move. xa does not follow SKILL.md to find out (see has_skill_file).
+    """
+    path = folder / SKILL_FILE
+    if not os.path.islink(path):
+        return
+    try:
+        target = os.readlink(path)
+    except OSError:
+        return
+    if os.path.isabs(target) or target.startswith(("/", "\\")):
+        return
+    if ".." not in target.replace(os.altsep or os.sep, os.sep).split(os.sep):
+        return
+    raise XaError(
+        f"{shown}/{SKILL_FILE} is a symlink to the relative path {target}, which leaves the skill folder. After "
+        f"the move to {s_to} it points somewhere else. Replace {SKILL_FILE} with a regular file, or point the "
+        "link at an absolute path, then run the command again."
+    )
 
 
 def _remove_link_hint(shown: str) -> str:
@@ -514,6 +538,7 @@ def share(dirs: UserDirs, name: str, dry_run: bool = False) -> int:
         mode = "dedupe"
     else:
         mode = "move"
+        _check_skill_md_stays(src, s_src, s_dst)
         if not same_volume(src, _nearest_existing(dst.parent)):
             run, note, alone = _suggest("xa skills link", name)
             raise XaError(
@@ -708,6 +733,7 @@ def unshare(dirs: UserDirs, name: str, dry_run: bool = False) -> int:
         raise XaError(f"{s_real} is not a real folder")
     if not same_volume(real, link_path.parent):
         raise XaError(f"{s_real} and {s_link} are on different volumes; move it back by hand")
+    _check_skill_md_stays(real, s_real, s_link)
     steps = [f"back up {s_real}", f"remove {LINK_WORD} {s_link}", f"move {s_real} to {s_link}"]
     if dry_run:
         _print_plan(steps)

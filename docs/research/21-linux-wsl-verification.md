@@ -165,6 +165,8 @@ Linux 區分檔名的大小寫。下列是實測到的行為：
 
 之後的一批（`c14d02a`，全域路徑）由實作的子 agent 在同一個 WSL 重跑：1080 passed、19 skipped、0 failed（Python 3.12.3，離線）。
 
+最後一次修正（`SKILL.md` 的相對 symlink，見 `0011` 的驗證）由主 agent 在同一個 WSL 重跑：1086 passed、19 skipped、0 failed（Python 3.12.3，離線，家目錄指到 `/tmp` 底下的暫存資料夾）。真實 symlink 的兩個測試都有執行：相對連結被拒絕，絕對連結照常搬移。
+
 沒有做：在 Linux 用真的 Python 3.11 執行（第 8 節第 2 項）。依決策 `0011` 收尾時決定不做，已寫進 `kit/README.md` 的「限制」。
 
 ## 7. 在 WSL 留下的變化
