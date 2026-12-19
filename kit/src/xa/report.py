@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import difflib
 import os
+import string
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,6 +12,7 @@ from pathlib import Path
 from xa.fsutil import decode_for_display, split_lines
 
 LEVELS = ("error", "warning", "info")
+_ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 
 
 @dataclass
@@ -32,6 +34,16 @@ class Finding:
         return out
 
 
+def ascii_lower(name: str) -> str:
+    """name with only A to Z lowered: names that differ only in the case of those letters are one name to
+    Windows and macOS.
+
+    Every other character must match exactly. casefold() is wider: it also joins U+017F (long s) with s,
+    which Windows keeps apart (tested), and ß with ss.
+    """
+    return name.translate(_ASCII_LOWER)
+
+
 def spelling_findings(code: str, folder: Path, shown: str, wanted: str, effect: str) -> list[Finding]:
     """Warnings for files in folder named like wanted in another case (agents.md for AGENTS.md).
 
@@ -46,7 +58,7 @@ def spelling_findings(code: str, folder: Path, shown: str, wanted: str, effect: 
         return []
     prefix = f"{shown}/" if shown else ""
     out = []
-    for name in sorted(n for n in names if n != wanted and n.casefold() == wanted.casefold()):
+    for name in sorted(n for n in names if n != wanted and ascii_lower(n) == ascii_lower(wanted)):
         if wanted in names:
             message = (
                 f"{prefix}{name} and {prefix}{wanted} differ only in case: Linux keeps both, but Windows and macOS "

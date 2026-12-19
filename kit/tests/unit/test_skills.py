@@ -705,6 +705,8 @@ def test_unshare_relink_failure_says_how_to_recover(home, run_xa, monkeypatch):
 def _follow_tool_homes(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
     """CODEX_HOME and COPILOT_HOME outside home; no --home and no XA_HOME."""
     codex_home, copilot_home = tmp_path / "codex-home", tmp_path / "copilot-home"
+    codex_home.mkdir()  # batch 5, M4: each must name an existing folder
+    copilot_home.mkdir()
     monkeypatch.setenv("CODEX_HOME", str(codex_home))
     monkeypatch.setenv("COPILOT_HOME", str(copilot_home))
     monkeypatch.delenv("XA_HOME")

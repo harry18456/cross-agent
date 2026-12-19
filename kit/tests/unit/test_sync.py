@@ -499,9 +499,12 @@ def test_sync_refuses_file_symlink_leaving_home(home, source, tmp_path, run_xa):
 
 def test_codex_and_copilot_home_move_their_targets(home, source, tmp_path, monkeypatch, run_xa):
     # Item 10: without --home and XA_HOME, follow CODEX_HOME and COPILOT_HOME.
+    # Batch 5, M4: each must name an existing folder (tests for the other values: test_tool_dirs.py).
     monkeypatch.delenv("XA_HOME")
     codex_home = tmp_path / "codex-home"
     copilot_home = tmp_path / "copilot-home"
+    codex_home.mkdir()
+    copilot_home.mkdir()
     monkeypatch.setenv("CODEX_HOME", str(codex_home))
     monkeypatch.setenv("COPILOT_HOME", str(copilot_home))
     code, out, _ = run_xa("sync")
@@ -537,7 +540,17 @@ def test_codex_home_target_outside_home_is_backed_up(home, source, tmp_path, mon
     assert saved[0].read_text(encoding="utf-8") == "# mine\n"
 
 
-@pytest.mark.parametrize("content, warned", [("# override\n", True), ("", False), ("\ufeff \n", False)])
+@pytest.mark.parametrize(
+    "content, warned",
+    [
+        ("# override\n", True),
+        ("", False),
+        (" \r\n\t", False),
+        # Batch 5, M7: Codex trims whitespace but not U+FEFF, so a BOM alone is content to it.
+        ("\ufeff", True),
+        ("\ufeff \n", True),
+    ],
+)
 def test_sync_warns_when_codex_override_hides_agents_md(home, source, run_xa, content, warned):
     write(home / ".codex" / "AGENTS.override.md", content)
     out = run_xa("sync")[1]

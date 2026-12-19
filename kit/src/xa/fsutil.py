@@ -115,6 +115,9 @@ def _strip_extended_prefix(raw: str) -> str:
     return raw
 
 
+strip_extended_prefix = _strip_extended_prefix  # for other modules (mcp: the Codex trust key)
+
+
 def read_link_target(link: Path) -> Path:
     """Where a symlink or junction points, as an absolute normalized path.
 
@@ -201,6 +204,26 @@ def command_with(command: str, value: str, what: str = "name") -> tuple[str, str
 
 def same_path(a: StrPath, b: StrPath) -> bool:
     return _norm(a) == _norm(b)
+
+
+def same_folder(a: StrPath, b: StrPath) -> bool:
+    """True when a and b are one folder: the same spelling, the same real path, or, for two
+    existing local paths, the same folder to the system (os.path.samefile).
+
+    The last check catches what the strings miss: macOS ignores case by default
+    (/users/me is /Users/me), and Windows has short names. A network path is
+    compared as a string only: see is_network_path. A failing samefile counts as different.
+    """
+    if same_path(a, b):
+        return True
+    if is_network_path(a) or is_network_path(b):
+        return False
+    if same_path(os.path.realpath(a), os.path.realpath(b)):
+        return True
+    try:
+        return os.path.samefile(a, b)
+    except (OSError, ValueError):
+        return False
 
 
 def points_to(link: Path, expected: Path) -> bool:
@@ -967,12 +990,19 @@ class Scope:
     def write(self, path: Path, data: bytes, mode: int | None = None) -> Path | None:
         """Back up the existing file (if any), then write atomically."""
         path = Path(os.path.abspath(path))
-        root, _prefix = self._root(path)
+        self._root(path)
         dest = path
         if os.path.islink(path):
-            # Keep the user's file symlink; write to the file it points to.
+            # Keep the user's file symlink; write to the file it points to. Compare real paths on
+            # both sides: home itself may be reached through a link (macOS /tmp and /var, Fedora
+            # Silverblue /home), and the file may point into another allowed root
+            # (<claude>/rules/xa-shared.md linked to ~/.claude/rules/xa-shared.md).
             dest = Path(os.path.realpath(path))
-            ensure_within(dest, root, resolve=True)
+            if not any(is_within(dest, root, resolve=True) for root, _prefix in self.roots):
+                allowed = " or ".join(_posix(root) for root, _prefix in self.roots)
+                raise UnsafePathError(
+                    f"refusing to write {_posix(path)}: it is a symlink to {dest.as_posix()}, outside {allowed}"
+                )
         saved = self.save(path) if os.path.lexists(path) else None
         atomic_write(dest, data, mode)
         return saved

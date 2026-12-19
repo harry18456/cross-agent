@@ -659,8 +659,8 @@ def test_mcp_secret_check_without_git_keeps_a_file_in_an_excluded_folder_exclude
 
 
 def _codex_path(project: Path) -> str:
-    """The project folder as Codex sees it (Windows: upper-case drive letter, backslashes)."""
-    path = os.path.abspath(project)
+    """The key Codex finds the project under: its real path (Windows: upper-case drive letter, backslashes)."""
+    path = os.path.realpath(project)
     return path[0].upper() + path[1:] if os.name == "nt" else path
 
 
@@ -702,6 +702,7 @@ def test_mcp_trust_note_is_a_table_codex_can_read(home, project, source, run_xa)
 def test_mcp_trust_note_names_the_config_under_codex_home(home, project, source, tmp_path, monkeypatch, run_xa):
     # Without --home and XA_HOME, CODEX_HOME moves Codex's config.toml.
     codex_home = tmp_path / "codex-home"
+    codex_home.mkdir()  # batch 5, M4: CODEX_HOME must name an existing folder
     monkeypatch.setenv("CODEX_HOME", str(codex_home))
     monkeypatch.delenv("XA_HOME")
     _, out, _ = run_xa("mcp", project)
@@ -725,6 +726,30 @@ def test_codex_trust_table_quotes_paths_for_toml(tmp_path):
 def test_codex_trust_table_spells_windows_paths_as_codex_sees_them():
     # Upper-case drive letter and backslashes; a literal string needs no escapes.
     assert mcp.codex_trust_table(Path("d:/work/demo")) == [r"[projects.'D:\work\demo']", 'trust_level = "trusted"']
+
+
+def test_codex_trust_table_uses_the_real_path_of_the_project(home, project, tmp_path):
+    # Batch 5, M6 (docs/research/22 section 5.1, 23 section 4.6): Codex looks a project up by its
+    # real path first; a key spelled through a link works on neither path on Linux.
+    alias = make_link(tmp_path / "alias", project)
+    assert mcp.codex_trust_table(alias) == mcp.codex_trust_table(project)
+    assert mcp.codex_trust_table(alias)[0] == f"[projects.'{_codex_path(project)}']"
+
+
+def test_mcp_says_the_trust_key_is_the_real_path_when_the_path_given_differs(home, project, source, tmp_path, run_xa):
+    alias = make_link(tmp_path / "alias", project)
+    _, out, _ = run_xa("mcp", alias)
+    notes = _notes(out)
+    assert notes[1] == f"      [projects.'{_codex_path(project)}']"
+    explain = notes[3]
+    assert "real path" in explain and "Codex" in explain and alias.as_posix() in explain
+    assert not any("real path" in line for line in _notes(run_xa("mcp", project)[1]))
+
+
+@pytest.mark.skipif(os.name != "nt", reason="extended-length prefixes exist only on Windows")
+def test_codex_trust_table_drops_the_extended_length_prefix(monkeypatch):
+    monkeypatch.setattr(mcp.os.path, "realpath", lambda path, *a, **k: "\\\\?\\d:\\real\\demo")
+    assert mcp.codex_trust_table(Path("d:/link/demo"))[0] == r"[projects.'D:\real\demo']"
 
 
 # --- review round 4, item 1: approval tables outside the xa block -----------------------------------

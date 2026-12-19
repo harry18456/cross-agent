@@ -116,14 +116,14 @@ def treat_as_share(monkeypatch, *roots: Path) -> None:
 
     No path is opened over the network: only xa's judgement changes.
     """
-    from xa import doctor, fsutil, markdown, sync
+    from xa import doctor, fsutil, homes, markdown, sync
 
     real = fsutil.is_network_path
 
     def fake(path) -> bool:
         return real(path) or any(fsutil.is_within(path, root) for root in roots)
 
-    for module in (fsutil, doctor, markdown, sync):
+    for module in (fsutil, doctor, homes, markdown, sync):
         monkeypatch.setattr(module, "is_network_path", fake, raising=False)
 
 

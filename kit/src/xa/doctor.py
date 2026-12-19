@@ -20,6 +20,7 @@ from xa.fsutil import (
     link_kind,
     link_target_display,
     rel_display,
+    same_folder,
     same_path,
     shell_safe,
     split_lines,
@@ -34,7 +35,14 @@ from xa.markdown import (
     parse_frontmatter,
 )
 from xa.output import emit_json, say
-from xa.report import Finding, format_findings, has_errors, spelling_findings, summarize
+from xa.report import (
+    Finding,
+    ascii_lower,
+    format_findings,
+    has_errors,
+    spelling_findings,
+    summarize,
+)
 
 AGY_MAX_BYTES = 24_000
 AGENTS_MD_MAX_LINES = 80  # decision 0001: AGENTS.md is a map, not the knowledge itself
@@ -142,23 +150,30 @@ def _is_user_claude_dir(folder: Path, home: Path) -> bool:
     return real is not None and same_path(folder, real)
 
 
-def _check_claude_md(project: Path, home: Path) -> list[Finding]:
+def _check_claude_md(project: Path, home: Path, claude: Path | None = None) -> list[Finding]:
+    """CLAUDE.md files that stop Claude Code from reading AGENTS.md.
+
+    claude: Claude Code's settings folder (UserDirs.claude). Its CLAUDE.md is the
+    user-level file, like ~/.claude/CLAUDE.md, so it does not count.
+    """
     out = []
     for folder in ancestors(project):
         for rel in CLAUDE_FILES:
-            if rel == ".claude/CLAUDE.md" and _is_user_claude_dir(folder, home):
-                continue
             path = folder / rel
-            if path.is_file():
-                shown = _show(path, project, home)
-                out.append(
-                    Finding(
-                        "error",
-                        "claude-md-shadows-agents-md",
-                        f"{shown} exists, so Claude Code does not read AGENTS.md.",
-                        "Move its content into AGENTS.md (or .claude/rules/), then delete it.",
-                    )
+            if not path.is_file():
+                continue
+            if rel == ".claude/CLAUDE.md" and (
+                _is_user_claude_dir(folder, home) or (claude is not None and same_folder(folder / ".claude", claude))
+            ):
+                continue
+            out.append(
+                Finding(
+                    "error",
+                    "claude-md-shadows-agents-md",
+                    f"{_show(path, project, home)} exists, so Claude Code does not read AGENTS.md.",
+                    "Move its content into AGENTS.md (or .claude/rules/), then delete it.",
                 )
+            )
     return out
 
 
@@ -242,13 +257,37 @@ def _check_skill_dirs(project: Path, home: Path, at_home: bool) -> list[Finding]
     return out
 
 
+def _check_skill_name_case(root: Path, names: list[str]) -> list[Finding]:
+    """Skill folders whose names differ only in case (names as os.listdir gives them).
+
+    Linux keeps them apart; Windows and macOS have one folder for both names.
+    """
+    groups: dict[str, list[str]] = {}
+    for name in names:
+        if not name.startswith(".") and os.path.isdir(root / name):
+            groups.setdefault(ascii_lower(name), []).append(name)
+    out = []
+    for _key, group in sorted(groups.items()):
+        if len(group) > 1:
+            where = " and ".join(f".agents/skills/{name}" for name in sorted(group))
+            out.append(
+                Finding(
+                    "warning",
+                    "skill-name-case",
+                    f"{where} differ only in case: Linux keeps them apart, but on Windows and macOS they clash "
+                    "(one folder for both names), so a checkout there gets only one of them.",
+                    "Rename them so the names differ by more than case, or merge them into one skill.",
+                )
+            )
+    return out
+
+
 def _check_skills(project: Path) -> list[Finding]:
     root = project / ".agents" / "skills"
     if not os.path.isdir(root):
         return []
-    out = []
-    with os.scandir(root) as it:
-        names = sorted(e.name for e in it)
+    names = sorted(os.listdir(root))
+    out = _check_skill_name_case(root, names)
     for name in names:
         if name.startswith("."):
             continue
@@ -259,13 +298,18 @@ def _check_skills(project: Path) -> list[Finding]:
                 Finding(
                     "warning",
                     "skill-folder-is-link",
-                    f"{shown} is a {link_kind(folder)}; agy does not list skills whose own folder is a link.",
+                    f"{shown} is a {link_kind(folder)}; agy does not list skills whose own folder is a link "
+                    "(tested on Windows).",
                     "Make it a real folder (the whole .agents/skills may be a link).",
                 )
             )
-        out.extend(spelling_findings("skill-md-case", folder, shown, "SKILL.md", "the tools do not see this skill"))
-        skill_md = folder / "SKILL.md"
-        if not skill_md.is_file():
+        out.extend(spelling_findings("skill-md-case", folder, shown, skills.SKILL_FILE, "the tools do not see this skill"))
+        skill_md = folder / skills.SKILL_FILE
+        if os.path.islink(skill_md):  # never followed: its target may be a network path
+            if not is_link(folder):
+                out.append(skills.skill_md_symlink(f"{shown}/{skills.SKILL_FILE}"))
+            continue
+        if not skills.has_skill_file(folder):
             continue
         out.extend(_check_skill_md(shown, name, decode_for_display(skill_md.read_bytes())))
     return out
@@ -425,8 +469,9 @@ def _check_mcp(project: Path) -> list[Finding]:
     ]
 
 
-def check_project(project: Path, home: Path) -> list[Finding]:
-    conflict = homes.home_conflict(project, home)
+def check_project(project: Path, home: Path, dirs: UserDirs | None = None) -> list[Finding]:
+    claude = dirs.claude if dirs is not None else None
+    conflict = homes.home_conflict(project, home, claude)
     findings = []
     if conflict is not None:
         findings.append(
@@ -442,7 +487,7 @@ def check_project(project: Path, home: Path) -> list[Finding]:
         *findings,
         *_check_agents_md(project, home, at_home),
         *([] if at_home else spelling_findings("agents-md-case", project, "", "AGENTS.md", "the tools do not read it")),
-        *_check_claude_md(project, home),
+        *_check_claude_md(project, home, claude),
         *_check_other_instructions(project),
         *_check_skill_dirs(project, home, at_home),
         *_check_skills(project),
@@ -457,11 +502,48 @@ def check_project(project: Path, home: Path) -> list[Finding]:
 
 
 def _check_environment(dirs: UserDirs) -> list[Finding]:
-    """Variables that move the tools' folders. Ignored when --home or XA_HOME is given."""
+    """Variables (and Claude Code settings) that move the tools' folders. See homes.
+
+    With --home or XA_HOME xa follows none of them; it only notes a settings file it does not follow.
+    """
+    home = dirs.home
+    lookup = dirs.lookup
     if dirs.explicit:
-        return []
-    out = []
-    if not same_path(dirs.copilot, dirs.home / ".copilot"):
+        if lookup.ignored is None:
+            return []
+        return [
+            Finding(
+                "info",
+                "claude-config-dir-not-followed",
+                f"{home_display(lookup.ignored, home)} sets env.CLAUDE_CONFIG_DIR, which moves Claude Code's "
+                "settings folder. With --home or XA_HOME, xa does not follow it: it uses ~/.claude.",
+                "Run xa without --home and XA_HOME to follow it.",
+            )
+        ]
+    out = homes.problem_findings(dirs)
+    out.extend(
+        Finding(
+            "info",
+            "claude-settings-unreadable",
+            f"{home_display(path, home)} is not a JSON object xa can read, so xa takes it as setting no "
+            "CLAUDE_CONFIG_DIR.",
+            "Check the file: Claude Code reads env.CLAUDE_CONFIG_DIR from it.",
+        )
+        for path in lookup.unreadable
+    )
+    if lookup.chained is not None and dirs.claude is not None:
+        out.append(
+            Finding(
+                "info",
+                "claude-config-dir-chained",
+                f"{home_display(lookup.chained, home)} names yet another folder in env.CLAUDE_CONFIG_DIR "
+                f'("{lookup.chained_to}"). xa follows one step only and uses {home_display(dirs.claude, home)}; '
+                "whether Claude Code moves on again is not tested.",
+                "Run `claude auth status`: its configDirectory is the folder Claude Code uses. If it differs, set "
+                "CLAUDE_CONFIG_DIR to that folder.",
+            )
+        )
+    if dirs.copilot is not None and not same_path(dirs.copilot, dirs.home / ".copilot"):
         shown = home_display(dirs.copilot, dirs.home)
         out.append(
             Finding(
@@ -471,17 +553,6 @@ def _check_environment(dirs: UserDirs) -> list[Finding]:
                 "skills are not visible to it.",
                 f"Unset COPILOT_HOME, or link (or copy) each skill Copilot CLI needs into {shown}/skills "
                 "yourself; xa does not manage that folder.",
-            )
-        )
-    if os.environ.get("CLAUDE_CONFIG_DIR", "").strip():
-        out.append(
-            Finding(
-                "warning",
-                "claude-config-dir-set",
-                "CLAUDE_CONFIG_DIR is set; xa writes Claude's rules and skills under ~/.claude, and it is not "
-                "verified that Claude Code reads them there.",
-                "Check that Claude Code loads ~/.claude/rules/xa-shared.md and ~/.claude/skills, or unset "
-                "CLAUDE_CONFIG_DIR.",
             )
         )
     return out
@@ -581,7 +652,7 @@ def _check_sync(dirs: UserDirs) -> list[Finding]:
     unsynced = {
         tp.name
         for tp in plan.targets
-        if tp.action == "update" and tp.name not in sync.FILE_MODE_TARGETS and tp.name not in recorded
+        if tp.action == "update" and tp.name not in sync.FILE_MODE_TARGETS and not sync.has_block(tp.old)
     }
     # Plain `xa sync` also creates missing targets and adds blocks to unsynced ones; suggest only what
     # updates the targets xa wrote.
@@ -589,6 +660,8 @@ def _check_sync(dirs: UserDirs) -> list[Finding]:
     stale = [tp.name for tp in plan.targets if tp.action not in ("create", "unchanged", "refused")]
     stale = [name for name in stale if name not in unsynced]
     for tp in plan.targets:
+        if sync.target_problem(dirs, tp.name) is not None:
+            continue  # said once, by the *-invalid warning (_check_environment)
         shown = home_display(tp.path, home)
         if tp.action == "refused":
             out.append(Finding("warning", "sync-refused", f"{shown}: {tp.refused}", "See `xa sync --dry-run`."))
@@ -631,7 +704,7 @@ def _check_sync(dirs: UserDirs) -> list[Finding]:
             )
         out.extend(Finding("warning", "sync-notice", w, "Shorten the shared source.") for w in tp.warnings)
     override = sync.codex_override_warning(dirs)
-    if override:
+    if override and dirs.codex is not None:
         out.append(
             Finding(
                 "warning",
@@ -639,6 +712,18 @@ def _check_sync(dirs: UserDirs) -> list[Finding]:
                 override + ".",
                 f"Move its rules into the shared source (or {home_display(dirs.codex / 'AGENTS.md', home)}) "
                 "and delete it.",
+            )
+        )
+    old_rule = sync.stale_claude_target(dirs)
+    if old_rule is not None:
+        now = sync.claude_rules(dirs)
+        where = f"it reads {home_display(now, home)} instead" if now else "CLAUDE_CONFIG_DIR moves its settings folder"
+        out.append(
+            Finding(
+                "info",
+                "sync-stale-claude-target",
+                f"{home_display(old_rule, home)} was written by xa sync, but Claude Code no longer reads it: {where}.",
+                "Delete it yourself if you no longer need it; xa does not delete it.",
             )
         )
     return out
@@ -658,7 +743,7 @@ def run_doctor(
 ) -> int:
     if not project.is_dir():
         raise XaError(f"project folder {project.as_posix()} not found")
-    findings = check_project(project, home)
+    findings = check_project(project, home, dirs)
     if not no_global:
         findings.extend(check_global(home, dirs))
     if as_json:

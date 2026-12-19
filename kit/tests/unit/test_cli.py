@@ -148,6 +148,7 @@ def test_doctor_gets_user_dirs_that_follow_codex_home_only_without_home(home, pr
 
     seen = []
     monkeypatch.setattr(doctor, "run_doctor", lambda *a, dirs=None, **k: seen.append(dirs) or 0)
+    (tmp_path / "codex-home").mkdir()  # batch 5, M4: CODEX_HOME must name an existing folder
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
     run_xa("doctor", project)
     assert seen[-1].codex == home / ".codex" and seen[-1].explicit

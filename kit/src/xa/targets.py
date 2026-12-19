@@ -8,7 +8,7 @@ Applying handles each target on its own: one failure never stops the others.
 from __future__ import annotations
 
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -49,6 +49,7 @@ class TargetPlan:
     file_mode: int | None = None  # permissions for the written file (None: keep or default)
     diff_context: int = 3  # unchanged lines around each change in printed diffs
     empties_link: bool = False  # the update empties a file through the user's symlink
+    label: str = ""  # shown instead of path, for a target refused before xa knew where it is
 
     @property
     def action(self) -> str:
@@ -67,9 +68,11 @@ class TargetChanged(XaError):
     """The target is no longer what planning read."""
 
 
-def read_target(tp: TargetPlan, show: Callable[[Path], str], root: Path) -> TextDoc | None:
+def read_target(tp: TargetPlan, show: Callable[[Path], str], root: Path, also: Iterable[Path] = ()) -> TextDoc | None:
     """Fill tp.old from the existing file, or set tp.refused when xa must not touch it.
 
+    A file symlink may point into root or into any folder in also (the other
+    places the command may write); both sides are compared as real paths.
     Returns the parsed document; None when the file is absent or refused.
     """
     blocker = parent_problem(tp.path)
@@ -80,7 +83,7 @@ def read_target(tp: TargetPlan, show: Callable[[Path], str], root: Path) -> Text
         return None
     if os.path.islink(tp.path):
         real = Path(os.path.realpath(tp.path))
-        if not is_within(real, root, resolve=True):
+        if not any(is_within(real, folder, resolve=True) for folder in (root, *also)):
             tp.refused = f"is a symlink to {show(real)}, outside {show(root)}"
             return None
     problem = replace_problem(tp.path)
@@ -156,7 +159,7 @@ def process_targets(
     """Print each target's state; write unless dry_run or check. True if anything failed."""
     failed = False
     for tp in targets:
-        shown = show(tp.path)
+        shown = tp.label or show(tp.path)
         action = tp.action
         if action == "refused":
             failed = True

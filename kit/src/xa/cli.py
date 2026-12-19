@@ -59,8 +59,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--json", action="store_true", help="print JSON")
     for name, text in (
         ("share", "move a Claude skill to ~/.agents/skills and link it back"),
-        ("unshare", "undo share: move the skill back to ~/.claude/skills"),
-        ("link", "link a ~/.agents/skills skill into ~/.claude/skills"),
+        ("unshare", "undo share: move the skill back to ~/.claude/skills (or $CLAUDE_CONFIG_DIR/skills)"),
+        ("link", "link a ~/.agents/skills skill into ~/.claude/skills (or $CLAUDE_CONFIG_DIR/skills)"),
     ):
         s = actions.add_parser(name, parents=[home_opt], help=text)
         s.add_argument("name", metavar="NAME")
@@ -86,7 +86,8 @@ def resolve_home(value: str | None) -> Path:
 
 
 def home_is_explicit(value: str | None) -> bool:
-    """--home or XA_HOME: then CODEX_HOME and COPILOT_HOME are ignored."""
+    """--home or XA_HOME: then CLAUDE_CONFIG_DIR (in the environment or in settings.json), CODEX_HOME
+    and COPILOT_HOME are ignored."""
     return bool(value or os.environ.get("XA_HOME"))
 
 
@@ -99,11 +100,11 @@ def _dispatch(args: argparse.Namespace, dirs: UserDirs) -> int:
     if args.command == "init":
         from xa.project import run_init
 
-        return run_init(home, _project(args), dry_run=args.dry_run)
+        return run_init(home, _project(args), dry_run=args.dry_run, dirs=dirs)
     if args.command == "link":
         from xa.project import run_link
 
-        return run_link(home, _project(args), migrate=args.migrate, dry_run=args.dry_run)
+        return run_link(home, _project(args), migrate=args.migrate, dry_run=args.dry_run, dirs=dirs)
     if args.command == "doctor":
         from xa.doctor import run_doctor
 
@@ -121,7 +122,7 @@ def _dispatch(args: argparse.Namespace, dirs: UserDirs) -> int:
         if args.skills_command == "status":
             return skills.run_status(dirs, as_json=args.json)
         handler = {"share": skills.share, "unshare": skills.unshare, "link": skills.link}
-        return handler[args.skills_command](home, args.name, dry_run=args.dry_run)
+        return handler[args.skills_command](dirs, args.name, dry_run=args.dry_run)
     from xa.mcp import run_mcp
 
     return run_mcp(

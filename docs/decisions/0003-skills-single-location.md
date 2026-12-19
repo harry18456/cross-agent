@@ -15,6 +15,9 @@
    - `unshare <name>`：反向操作。
    - `link <name>`：讓 Claude 看到一個已在 `~/.agents/skills/` 的 skill。
    - `status`：列出重複、內容不同、失效的 junction。
+6. Claude Code 的設定資料夾被 `CLAUDE_CONFIG_DIR` 搬動時，連結放在 `<該資料夾>/skills/<name>`。規則和 `0002` 第 5 點相同。原因：設了之後，Claude Code 只從那裡讀使用者層的 skill（`22` §3，已實測）。
+7. skill 資料夾裡必須有檔名完全是 `SKILL.md` 的檔。只差大小寫時（例如 `skill.md`），`share` 與 `link` 拒絕，並建議改名。原因：Codex 用完整檔名比對（`20` §3.4，原始碼），而且三個工具在 Linux 都不把 `skill.md` 當成 skill（`23` §3.4、§4.3、§5.2，已實測）。
+8. `SKILL.md` 本身是 symlink 檔時，`xa doctor` 與 `xa skills status` 發 warning，但不拒絕。原因：Codex 不列出這種 skill（`23` §4.2，已實測）；Claude Code 與 Copilot CLI 沒有測。xa 自己只連結整個資料夾，不受影響。
 
 ## Linux 與 macOS 的連結（2026-12-19 補充）
 
@@ -69,3 +72,5 @@ Linux 與 macOS 沒有 junction，xa 在這兩個系統建立 symlink。本檔�
 - `16` §1.4（已實測）：設了 `COPILOT_HOME` 時，Copilot CLI 不讀 `~/.agents/skills/`。這是上面列的風險。
 - `19`（已實測）：Claude Code 2.1.352 把 `~/.claude/skills/` 底下的單一 skill junction 列為 `User` 層 skill。`agy` 1.6.0 列出 `~/.agents/skills/` 的 skill。專案層已在 `09` 實測。
 - `21`（已實測，WSL 的 Ubuntu 24.04）：xa 在 Linux 建立、移除、搬移 symlink 都正確，連結指向的內容沒有被刪。相對路徑的規則有單元測試，其中實際建立 symlink 的測試只在 Linux 與 macOS 執行。macOS 沒有實測。
+- `23`（已實測，Linux）：Claude Code、Codex、Copilot CLI 都跟隨 skill 資料夾的 symlink，相對與絕對的連結都可以。`~/.claude` 本身是 symlink 時，只有用真實路徑計算的相對連結讀得到。
+- 第 6 到 8 點的單元測試：`kit/tests/unit/test_tool_dirs.py`、`test_skill_files.py`、`test_name_case.py`。

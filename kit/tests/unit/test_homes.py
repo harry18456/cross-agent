@@ -21,6 +21,8 @@ def test_user_dirs_default_to_folders_in_home(home, tmp_path):
 
 
 def test_user_dirs_follow_tool_homes_when_home_is_implicit(home, tmp_path):
+    (tmp_path / "c").mkdir()  # batch 5, M4: each must name an existing folder (more in test_tool_dirs.py)
+    (tmp_path / "p").mkdir()
     env = {"CODEX_HOME": str(tmp_path / "c"), "COPILOT_HOME": str(tmp_path / "p")}
     dirs = homes.user_dirs(home, explicit=False, environ=env)
     assert dirs.codex == tmp_path / "c"
@@ -29,14 +31,20 @@ def test_user_dirs_follow_tool_homes_when_home_is_implicit(home, tmp_path):
 
 
 def test_user_dirs_ignore_empty_variables(home):
-    dirs = homes.user_dirs(home, explicit=False, environ={"CODEX_HOME": "  ", "COPILOT_HOME": ""})
+    dirs = homes.user_dirs(home, explicit=False, environ={"CODEX_HOME": "", "COPILOT_HOME": ""})
     assert dirs.codex == home / ".codex"
     assert dirs.copilot == home / ".copilot"
 
 
 def test_user_dirs_for_home_is_explicit(home):
     dirs = homes.UserDirs.for_home(home)
-    assert (dirs.home, dirs.codex, dirs.copilot, dirs.explicit) == (home, home / ".codex", home / ".copilot", True)
+    assert (dirs.home, dirs.claude, dirs.codex, dirs.copilot, dirs.explicit) == (
+        home,
+        home / ".claude",
+        home / ".codex",
+        home / ".copilot",
+        True,
+    )
 
 
 def test_home_and_its_parents_are_not_projects(home):

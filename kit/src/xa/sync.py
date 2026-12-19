@@ -7,7 +7,6 @@ block mode - only the text between two markers is generated; the rest of the
 
 from __future__ import annotations
 
-import codecs
 import os
 import re
 from collections.abc import Callable
@@ -24,11 +23,12 @@ from xa.fsutil import (
     home_display,
     is_within,
     normalize_newlines,
+    same_folder,
     same_path,
     split_lines,
     to_newline,
 )
-from xa.homes import UserDirs
+from xa.homes import DirProblem, UserDirs, extra_roots
 from xa.markdown import (
     find_references,
     import_path,
@@ -40,8 +40,15 @@ from xa.output import say
 from xa.targets import TargetPlan, process_targets, read_target
 
 SOURCE_REL = Path(".agents") / "instructions" / "shared.md"
-CLAUDE_TARGET = Path(".claude") / "rules" / "xa-shared.md"  # relative to home
+CLAUDE_RULE = Path("rules") / "xa-shared.md"  # relative to Claude Code's settings folder (UserDirs.claude)
+CLAUDE_TARGET = Path(".claude") / CLAUDE_RULE  # where that is by default: relative to home
 TARGET_NAMES = ("claude", "codex", "agy", "copilot")
+# Targets that a folder variable moves (see homes), and how they are shown when it is unusable.
+TARGET_LABELS = {
+    "claude": "$CLAUDE_CONFIG_DIR/rules/xa-shared.md",
+    "codex": "$CODEX_HOME/AGENTS.md",
+    "copilot": "$COPILOT_HOME/copilot-instructions.md",
+}
 FILE_MODE_TARGETS = frozenset({"claude"})  # the others are block mode
 SIZE_LIMITS = {
     "codex": (32 * 1024, "over 32 KiB; Codex stops reading instructions past 32 KiB in total"),
@@ -75,22 +82,35 @@ def _is_end(line: str) -> bool:
     return line == END_MARKER
 
 
+def has_block(data: bytes | None) -> bool:
+    """True when the file has an xa block, found the way xa sync finds it (see _is_begin).
+
+    A begin marker edited by hand still counts (xa doctor must agree with xa sync).
+    """
+    if not data:
+        return False
+    return any(_is_begin(line.strip()) for line in split_lines(data.decode("utf-8-sig", "replace")))
+
+
 def target_paths(dirs: UserDirs) -> dict[str, Path]:
-    return {
-        "claude": dirs.home / CLAUDE_TARGET,
-        "codex": dirs.codex / "AGENTS.md",
+    """Where each target is. A target whose folder variable is unusable is left out: see target_problem."""
+    found = {
+        "claude": dirs.claude / CLAUDE_RULE if dirs.claude is not None else None,
+        "codex": dirs.codex / "AGENTS.md" if dirs.codex is not None else None,
         "agy": dirs.home / ".gemini" / "config" / "AGENTS.md",
-        "copilot": dirs.copilot / "copilot-instructions.md",
+        "copilot": dirs.copilot / "copilot-instructions.md" if dirs.copilot is not None else None,
     }
+    return {name: path for name, path in found.items() if path is not None}
 
 
-def extra_roots(dirs: UserDirs) -> list[tuple[Path, str]]:
-    """Tool folders outside home (CODEX_HOME, COPILOT_HOME) and their backup labels."""
-    return [
-        (folder, label)
-        for folder, label in ((dirs.codex, "env-CODEX_HOME"), (dirs.copilot, "env-COPILOT_HOME"))
-        if not is_within(folder, dirs.home)
-    ]
+def target_problem(dirs: UserDirs, name: str) -> DirProblem | None:
+    """Why the target has no usable folder (an unusable CLAUDE_CONFIG_DIR, CODEX_HOME or COPILOT_HOME)."""
+    return dirs.problem(name) if name in TARGET_LABELS else None
+
+
+def claude_rules(dirs: UserDirs) -> Path | None:
+    """The folder Claude Code reads xa-shared.md from: its @ paths start there."""
+    return dirs.claude / CLAUDE_RULE.parent if dirs.claude is not None else None
 
 
 def _root_for(path: Path, dirs: UserDirs) -> Path:
@@ -117,8 +137,12 @@ def parse_only(value: str | None) -> list[str]:
     return [n for n in TARGET_NAMES if n in names]
 
 
-def load_source(path: Path, home: Path) -> str:
-    """Return the source text (LF, ends with a newline)."""
+def load_source(path: Path, home: Path, rules: Path | None) -> str:
+    """Return the source text (LF, ends with a newline).
+
+    rules: the folder Claude Code reads the copy from (None: unknown, as
+    CLAUDE_CONFIG_DIR is unusable; inline @ paths are then not looked up).
+    """
     shown = home_display(path, home)
     if not path.is_file():
         raise SourceMissing(
@@ -136,15 +160,17 @@ def load_source(path: Path, home: Path) -> str:
         if stripped.startswith(HEADER_PREFIX) or _is_begin(stripped) or _is_end(stripped):
             raise XaError(f"source {shown} contains an xa marker line; remove it: {stripped}")
     imports = list(find_references(text))
-    # Claude Code reads the copy in ~/.claude/rules/, so relative paths start there.
-    base = home / CLAUDE_TARGET.parent
+    # Claude Code reads the copy in <claude>/rules/, so relative paths start there.
     for number, target in inline_references(text):
-        found = import_path(target, base, home)
         if network_reference(target, home):  # never open it: see is_network_path
             imports.append(
                 (number, f"@{target} (a network location: xa does not open it, and Claude Code would try to import it)")
             )
-        elif os.path.isfile(found):  # Claude Code imports files, not folders
+            continue
+        if rules is None:
+            continue
+        found = import_path(target, rules, home)
+        if os.path.isfile(found):  # Claude Code imports files, not folders
             imports.append(
                 (number, f"@{target} ({home_display(found, home)} exists, so Claude Code would import it)")
             )
@@ -170,12 +196,18 @@ def _same_file(a: Path, b: Path) -> bool:
 
 def codex_override_warning(dirs: UserDirs) -> str | None:
     """Codex reads AGENTS.override.md instead of AGENTS.md when it has content."""
+    if dirs.codex is None:
+        return None
     path = dirs.codex / CODEX_OVERRIDE
     try:
         data = path.read_bytes()
     except OSError:
         return None
-    if not data.removeprefix(codecs.BOM_UTF8).strip():
+    # Codex trims whitespace (Rust's str::trim) but keeps U+FEFF, so a file holding only a BOM still
+    # hides AGENTS.md: keep the BOM here (docs/research/20 section 6.1). str.strip() drops nearly the
+    # same characters as trim (it also drops U+001C to U+001F). Bytes that are not UTF-8 count as
+    # content: warn rather than stay silent.
+    if not data.decode("utf-8", "replace").strip():
         return None
     return (
         f"{home_display(path, dirs.home)} exists and is not empty; Codex reads it instead of AGENTS.md, "
@@ -252,17 +284,25 @@ def plan_sync(
     paths = target_paths(dirs)
     names = only or list(TARGET_NAMES)
     for name in names:
-        if _same_file(src, paths[name]):
+        if name in paths and _same_file(src, paths[name]):
             raise XaError(f"source {shown} is also the {name} target; keep the source in its own file")
-    text = None if remove else load_source(src, home)
+    text = None if remove else load_source(src, home, claude_rules(dirs))
+    roots = [home, *(folder for folder, _label in extra_roots(dirs))]
 
     def show(path: Path) -> str:
         return home_display(path, home)
 
     plan = SyncPlan(home=home, source_display=shown, targets=[])
     for name in names:
+        problem = target_problem(dirs, name)
+        if problem is not None:
+            # The tool does not read its default folder either, so xa writes nowhere for it.
+            label = TARGET_LABELS[name]
+            refused = f"{problem.message()} {problem.fix()}"
+            plan.targets.append(TargetPlan(name=name, path=Path(label), label=label, refused=refused))
+            continue
         tp = TargetPlan(name=name, path=paths[name])
-        doc = read_target(tp, show, _root_for(tp.path, dirs))
+        doc = read_target(tp, show, _root_for(tp.path, dirs), roots)
         if not tp.refused:
             planner: Callable[..., None] = _plan_file_mode if name in FILE_MODE_TARGETS else _plan_block_mode
             planner(tp, doc, text, shown, remove)
@@ -291,6 +331,25 @@ def recorded_sources(dirs: UserDirs) -> dict[str, str]:
                 found[name] = match.group(1)
                 break
     return found
+
+
+def stale_claude_target(dirs: UserDirs) -> Path | None:
+    """~/.claude/rules/xa-shared.md when xa wrote it and Claude Code no longer reads it.
+
+    That is when CLAUDE_CONFIG_DIR moves Claude Code's settings folder away from
+    ~/.claude (docs/research/22 section 3). xa never deletes the file.
+    """
+    old = dirs.home / CLAUDE_TARGET
+    if dirs.claude is not None and same_folder(dirs.claude, dirs.home / ".claude"):
+        return None
+    current = target_paths(dirs).get("claude")
+    if current is not None and _same_file(old, current):  # <claude>/rules links to ~/.claude/rules
+        return None
+    try:
+        lines = split_lines(TextDoc.read(old).text)[:1] if os.path.isfile(old) else []
+    except (OSError, XaError):
+        return None
+    return old if lines and lines[0].strip().startswith(HEADER_PREFIX) else None
 
 
 def source_from_display(display: str, home: Path) -> Path:

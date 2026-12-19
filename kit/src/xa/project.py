@@ -46,7 +46,7 @@ from xa.fsutil import (
     tree_differences,
     tree_hash,
 )
-from xa.homes import refuse_home_project
+from xa.homes import UserDirs, refuse_home_project
 from xa.output import say
 from xa.report import render_diff
 
@@ -488,10 +488,12 @@ def _link(home: Path, project: Path, migrate: bool, dry_run: bool) -> None:
     _tidy_leftovers(home, project, dry_run, moved)
 
 
-def run_link(home: Path, project: Path, migrate: bool = False, dry_run: bool = False) -> int:
+def run_link(
+    home: Path, project: Path, migrate: bool = False, dry_run: bool = False, dirs: UserDirs | None = None
+) -> int:
     if not project.is_dir():
         raise XaError(f"project folder {project.as_posix()} not found")
-    refuse_home_project(project, home, "link")
+    refuse_home_project(project, home, "link", dirs.claude if dirs else None)
     _link(home, project, migrate, dry_run)
     return 0
 
@@ -536,11 +538,17 @@ def _init_gitignore(home: Path, project: Path, scope: Scope, dry_run: bool) -> b
     return True
 
 
-def run_init(home: Path, project: Path, dry_run: bool = False, template_dir: Traversable | None = None) -> int:
+def run_init(
+    home: Path,
+    project: Path,
+    dry_run: bool = False,
+    template_dir: Traversable | None = None,
+    dirs: UserDirs | None = None,
+) -> int:
     project = Path(os.path.abspath(project))
     if os.path.lexists(project) and not project.is_dir():
         raise XaError(f"{project.as_posix()} is not a folder")
-    refuse_home_project(project, home, "init")
+    refuse_home_project(project, home, "init", dirs.claude if dirs else None)
     templates = template_dir if template_dir is not None else default_template_dir()
     if not templates.is_dir():
         raise XaError("the project templates are missing from this xa install")

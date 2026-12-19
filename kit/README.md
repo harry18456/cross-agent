@@ -27,12 +27,51 @@ uv run --project kit xa --help
 ## 共通選項
 
 - `--home DIR`：把 DIR 當成 home。也可以設環境變數 `XA_HOME`。預設是真正的 home。
-- 沒有 `--home` 也沒有 `XA_HOME` 時，xa 跟隨 `CODEX_HOME` 與 `COPILOT_HOME`（有設時）：
-  - `sync` 的 codex、copilot 目標。
-  - `skills status` 與 `doctor` 掃描 `$CODEX_HOME/skills` 與 `$COPILOT_HOME/skills`。
-- 有 `--home` 或 `XA_HOME` 時，忽略這兩個變數。
+- 沒有 `--home` 也沒有 `XA_HOME` 時，xa 跟隨 `CLAUDE_CONFIG_DIR`、`CODEX_HOME`、`COPILOT_HOME`。有 `--home` 或 `XA_HOME` 時，全部不跟隨。見「xa 跟隨哪些環境變數」。
 - `--dry-run`：會改檔的指令都有。只印出將做的事與 diff，不寫任何檔。
 - `xa --version`：印出版本。
+
+## xa 跟隨哪些環境變數
+
+沒有 `--home` 也沒有 `XA_HOME` 時，xa 照下表找各工具的使用者層資料夾。本文件用 `<claude>`、`<codex>`、`<copilot>` 稱呼找到的資料夾；`sync` 與 `skills` 兩節寫的 `~/.claude`、`~/.codex`、`~/.copilot` 指的也是它們。
+
+| 變數 | 資料夾（沒有設時） | xa 用在哪裡 |
+|---|---|---|
+| `CLAUDE_CONFIG_DIR` | `<claude>`（`~/.claude`） | `sync` 的 claude 目標 `<claude>/rules/xa-shared.md`，以及檢查 `@` 引用的基準；`skills` 的連結與掃描（`<claude>/skills`）；`doctor` 檢查使用者層的 `CLAUDE.md` 與 rules |
+| `CODEX_HOME` | `<codex>`（`~/.codex`） | `sync` 的 codex 目標 `<codex>/AGENTS.md` 與 `AGENTS.override.md` 的檢查；`skills status` 與 `doctor` 掃描 `<codex>/skills`；`xa mcp` 信任提醒裡的 `config.toml` |
+| `COPILOT_HOME` | `<copilot>`（`~/.copilot`） | `sync` 的 copilot 目標 `<copilot>/copilot-instructions.md`；`skills status` 與 `doctor` 掃描 `<copilot>/skills` |
+
+- `XA_HOME`：和 `--home` 相同。
+- 指定 home 時（`--home` 或 `XA_HOME`），三個資料夾一律是 `<home>/.claude`、`<home>/.codex`、`<home>/.copilot`。不看上表的變數，也不跟隨 `settings.json`，所以 xa 不會寫到 home 以外。這時 `<home>/.claude/settings.json` 有 `env.CLAUDE_CONFIG_DIR` 的話，`doctor` 發 info（`claude-config-dir-not-followed`）。
+
+`CLAUDE_CONFIG_DIR` 也可以寫在 `settings.json` 的 `env`。設了之後，Claude Code 只從那個資料夾讀 `CLAUDE.md`、`rules/`、`skills/`（研究 `20` §2.2、`22` §3，實測，Claude Code 2.1.353；Linux 相同，研究 `23` §3.6）。xa 這樣決定 `<claude>`：
+
+1. 起點：環境變數 `CLAUDE_CONFIG_DIR`（不是空字串時），否則 `~/.claude`。
+2. 起點的 `settings.json` 有 `env.CLAUDE_CONFIG_DIR`（不是空字串）時，改用它。環境變數有值時，`~/.claude/settings.json` 不會被讀取，和 Claude Code 相同。
+3. 只跟隨這一步。`<claude>/settings.json` 又指向別的資料夾時，`doctor` 發 info（`claude-config-dir-chained`）：Claude Code 會不會再切換沒有測過，請用 `claude auth status` 輸出的 `configDirectory` 確認。
+
+- xa 只讀 `settings.json` 的 `env.CLAUDE_CONFIG_DIR`。`env` 的其他值可能是機密，xa 不印出，也不寫進任何檔。
+- 檔案不存在時當成沒有設定。不是合法的 JSON 或結構不符時也當成沒有設定，`doctor` 發 info（`claude-settings-unreadable`），只說無法讀取，不引用內容。
+- Claude Code 2.1.353 不讀 `XDG_CONFIG_HOME`，也不讀 `~/.config/claude`（研究 `23` §3.5），所以 xa 不處理 XDG。
+
+值的規則（三個變數相同）：
+
+- 不展開 `~`。三個工具都不展開，會把它當成相對於目前資料夾的路徑，結果隨著在哪個資料夾啟動而變（研究 `22`，實測）。
+- 空字串當成沒有設定（`CODEX_HOME=''` 時 Codex 用 `~/.codex`，研究 `23` §4.4，實測）。只有空白的值不是空字串，照下一條判斷。
+- 必須是絕對路徑，而且是已存在的資料夾。Codex 遇到不存在的資料夾會啟動失敗（研究 `22` §5，實測）。
+- 從 `settings.json` 讀到的網路路徑（例如 `\\server\share`）也不接受：xa 不開啟從檔案內容讀到的網路路徑。
+
+值不符合規則時，xa 不寫那個工具的使用者層檔案，也不退回預設位置（工具本身也不讀預設位置）：
+
+- `sync` 把那個工具的目標列為被拒絕，訊息寫出變數名稱、原因與修法，結束代碼是 1。其他工具的目標照常處理。
+- `CLAUDE_CONFIG_DIR` 不符合時，`skills share`、`skills link`、`skills unshare` exit 2；`skills status` 印出 warning，不掃描 Claude 的 skills 資料夾。
+- `doctor` 發 warning：`claude-config-dir-invalid`、`codex-home-invalid`、`copilot-home-invalid`。
+- xa 不建立變數指向的資料夾。
+
+其他：
+
+- 跟隨的資料夾在 home 外時，它的實際路徑也是允許寫入的地方。`<claude>/rules` 是指向 `~/.claude/rules` 的連結時（官方建議的搬移做法），照常寫入。
+- `<claude>` 不是 `~/.claude`，而 `~/.claude/rules/xa-shared.md` 還在、而且是 xa 產生的檔時，`doctor` 發 info（`sync-stale-claude-target`）：Claude Code 不再讀它，可以手動刪除。xa 不自動刪除。
 
 ## 專案層指令
 
@@ -61,6 +100,9 @@ uv run --project kit xa --help
 
 - PATH 是 home（`--home` 或真正的 home），或是它們的上層。
 - PATH 的 `.claude` 或 `.agents` 和 home 的是同一個資料夾。
+- PATH 的 `.claude` 就是 `<claude>`（見「xa 跟隨哪些環境變數」），例如 `CLAUDE_CONFIG_DIR=/work/.claude` 而 PATH 是 `/work`。
+
+除了比對字串，兩邊都存在時也問檔案系統是不是同一個資料夾（`os.path.samefile`）：macOS 預設不分大小寫，Windows 有短檔名與 junction。網路路徑只比對字串。
 
 使用者層的 skill 請用 `xa skills share` 與 `xa skills link`。
 
@@ -117,6 +159,7 @@ trust_level = "trusted"
 - 單引號字串裡的反斜線不必跳脫。路徑含 `'` 時，改用雙引號字串，反斜線寫成 `\\`。
 - 不要用 inline table `projects = { ... }`。Codex 通常已經寫了 `[projects.'...']` 表。inline table 放在那些表之前，整份設定會讀不了；放在之後，會變成上一個表的鍵，專案不會被信任（實測，codex-cli 0.178.0）。
 - `xa mcp` 的提醒印出這個專案的寫法，以及實際的檔案路徑（跟隨 `CODEX_HOME`）。
+- 提醒裡的鍵是專案的實際路徑，因為 Codex 用實際路徑查表：鍵是實際路徑時，從實際路徑或連結啟動都算信任（Windows 的 junction 見研究 `22` §5.1，Linux 的 symlink 見研究 `23` §4.6）。你給的路徑和實際路徑不同時，多印一行說明。
 
 只信任專案還不夠。`codex exec` 預設拒絕沒有核准的 MCP 工具呼叫。在 `.codex/config.toml` 的 xa 區塊外，替每個工具加一個表：
 
@@ -190,6 +233,8 @@ codex exec -c 'projects={"<絕對路徑>"={trust_level="trusted"}}' \
   - 沒有規則、檔案又已被追蹤時，一次列出要加的行與 `git rm --cached`，不必改兩次。
   - 判斷方式見「git 是否忽略」。
 - `.claude/` 內有殘留的 `.skills.xa-old-*` 資料夾時發 warning（見 `xa link`）。doctor 只回報，不刪除。
+- `.agents/skills/` 裡兩個資料夾的名稱只差大小寫時（例如 `Demo` 與 `demo`）發 warning（`skill-name-case`）：Windows 與 macOS 把它們當成同一個資料夾，checkout 後只剩一個。用 `os.listdir` 的實際名稱比對，只比較 A 到 Z 的大小寫。
+- `.agents/skills/<名稱>/SKILL.md` 本身是 symlink 時發 warning（`skill-md-symlink`）：Codex 不列出這個 skill（研究 `23` §4.2，實測，Linux），作業系統卻讀得到，所以不容易發現。修法：把 `SKILL.md` 換成一般檔，或改成連結整個 skill 資料夾。xa 不讀連結指向的檔。
 - `.claude/skills` 是專案搬移後留下的失效連結（目標以 `.agents/skills` 結尾）時，建議 `xa link`，它會換掉連結。
 - `.codex/config.toml` 等檔的巢狀太深（見 `xa mcp`）時，回報無法解析，照樣印出其他發現。
 - `AGENTS.md` 的 `@` 後面是網路路徑（`\\server\share\...`、`//server/...` 等）時發 warning，而且不檢查它：在 Windows 上，開啟這種路徑可能把你的登入資訊（NTLM hash）送給那台機器。
@@ -203,9 +248,10 @@ codex exec -c 'projects={"<絕對路徑>"={trust_level="trusted"}}' \
   - 路徑含有 shell 會處理的字元（例如 `$`、`` ` ``、`'`、`"`、`%`、`!`、`&`、`;`、括號）時，不放進指令。指令寫 `--source <the path below>`，路徑單獨印成一行，請你自己加引號。
 - 目標記錄的來源不只一個、預設來源又不存在時，只說預設來源不存在，並列出每個目標記錄的來源。
 - 在 home 執行時，不建議 `xa link`，改指向 `xa skills`。
-- 環境變數：`COPILOT_HOME`、`CLAUDE_CONFIG_DIR` 有設時發 warning（沒有 `--home`、`XA_HOME` 時才檢查）。
+- 環境變數：`COPILOT_HOME` 指向可用、而且不是 `~/.copilot` 的資料夾時發 warning（沒有 `--home`、`XA_HOME` 時才檢查）。三個變數的其他檢查見「xa 跟隨哪些環境變數」。
   - `COPILOT_HOME` 的建議：取消設定，或自己把 skill 連到（或複製到）`<COPILOT_HOME>/skills`。xa 不管理那個資料夾。
 - codex 資料夾有非空的 `AGENTS.override.md` 時發 warning。建議指向 Codex 實際讀的 `AGENTS.md`（跟隨 `CODEX_HOME`）。
+  - 只有 BOM 的檔也算非空：Codex 的 `trim()` 不去掉 BOM（U+FEFF），會用它蓋過 `AGENTS.md`（研究 `20` §6.1）。
 
 ## 全域層指令（選用）
 
@@ -224,7 +270,9 @@ codex exec -c 'projects={"<絕對路徑>"={trust_level="trusted"}}' \
 - `claude`：`~/.claude/rules/xa-shared.md`，整份由 xa 產生。
   - 已存在但內容是空的（或只有 BOM 與空白）時，也算 xa 的檔：sync 直接寫入，`--remove` 不改它。
 - `codex`、`agy`、`copilot`：只改檔案內兩個 `xa:shared` 標記之間的區塊。
-- 目標是唯讀、有多個硬連結、父路徑不是資料夾、或是指向 home 外的連結時，規劃階段就拒絕。`--dry-run`、`--check`、`doctor` 都看得到。
+- 目標是唯讀、有多個硬連結、父路徑不是資料夾、或是指向允許寫入的地方以外的連結時，規劃階段就拒絕。`--dry-run`、`--check`、`doctor` 都看得到。
+  - 允許寫入的地方是 home 與跟隨的資料夾（見「xa 跟隨哪些環境變數」），兩邊都用實際路徑比對。所以 home 本身經過連結時（例如 macOS 的 `/tmp`、`/var`），指向 home 內的連結照常寫入。
+  - `CLAUDE_CONFIG_DIR`、`CODEX_HOME`、`COPILOT_HOME` 不符合規則時，那個工具的目標也列為被拒絕。
 - 每個目標各自處理。一個失敗就印出原因，繼續處理其他目標，最後 exit 1。
 - 寫入前重讀目標。和規劃時不同（被其他程式改過）就拒絕。
 - `--only claude,codex`：只處理列出的工具。
@@ -243,8 +291,11 @@ codex exec -c 'projects={"<絕對路徑>"={trust_level="trusted"}}' \
 - `~/.claude/skills` 本身是連結時發 warning。xa 讓它保持真目錄，每個共用的 skill 各一個連結。
 - `~/.claude/skills` 裡有殘留的 `.<名稱>.xa-old-<8 個十六進位字元>` 資料夾時發 warning（見 `xa skills share`）。只回報，不刪除。
 - Windows 不分大小寫，同名不同大小寫算同一個 skill。
-- skill 的名稱只差大小寫時（例如 `~/.agents/skills/Demo` 與 `~/.claude/skills/demo`）發 warning（`skill-name-case`）：Windows 與 macOS 把它們當成同一個名稱，`share` 與 `link` 會拒絕。請先把其中一個改名。這時不建議會被拒絕的指令。
-- skill 資料夾裡只差大小寫的 `SKILL.md`（例如 `skill.md`）發 warning（`skill-md-case`）：Linux 上的工具看不到這個 skill。
+- skill 的名稱只差大小寫時（例如 `~/.agents/skills/Demo` 與 `~/.claude/skills/demo`）發 warning（`skill-name-case`）：Windows 與 macOS 把它們當成同一個名稱。請先把其中一個改名。
+  - `share` 與 `link` 真的會拒絕時（見 `xa skills link`），warning 才這樣說，也不建議會被拒絕的指令。其他組合（例如 `~/.codex/skills/demo` 與 `~/.agents/skills/Demo`）只發 warning，照常建議 `xa skills link`。
+  - 只比較 A 到 Z 的大小寫，其他字元必須完全相同（例如 `ſ` 不等於 `s`）。
+- skill 資料夾裡只差大小寫的 `SKILL.md`（例如 `skill.md`）發 warning（`skill-md-case`）：Linux 上的工具看不到這個 skill，Codex 也用完整檔名比對（研究 `20` §3.4）。這種資料夾不算 skill，`share` 與 `link` 拒絕它，請改名成 `SKILL.md`。
+- `~/.agents/skills/<名稱>/SKILL.md` 或 `~/.claude/skills/<名稱>/SKILL.md` 本身是 symlink 時發 warning（`skill-md-symlink`），內容同 `doctor`。只發 warning，`share` 與 `link` 照常執行。xa 建立的資料夾連結不算。
 - 有 error 時結束代碼是 1。
 
 ### `xa skills share NAME`
@@ -271,7 +322,7 @@ codex exec -c 'projects={"<絕對路徑>"={trust_level="trusted"}}' \
 
 `~/.agents/skills/NAME` 已存在時，在 `~/.claude/skills/NAME` 建立指向它的連結。
 
-NAME 必須和磁碟上的名稱完全相同。只差在大小寫時 exit 2，並提示正確的名稱。
+NAME 必須和磁碟上的名稱完全相同。只差在大小寫（A 到 Z）時 exit 2，並提示正確的名稱。
 `~/.claude/skills` 與 `~/.agents/skills` 各有一份、名稱只差大小寫時，先把其中一個改名成一致，再執行指令。
 
 ## 結束代碼
@@ -330,7 +381,7 @@ NAME 必須和磁碟上的名稱完全相同。只差在大小寫時 exit 2，�
 - 清除唯讀屬性不會穿過連結。Windows 只改 junction 本身；其他系統遇到連結就不改權限。
 - 建立連結不呼叫外部程式。
 - 資料夾用 rename 搬移。中斷時不會留下半份。
-- 寫入路徑必須在 home、專案目錄，或 `CODEX_HOME`、`COPILOT_HOME` 指向的資料夾內（後兩者只在沒有 `--home`、`XA_HOME` 時）。專案內的連結會檢查實際指向的位置；讀 `.mcp.json` 與 `.gitignore` 前也會檢查。路徑跑到外面時，訊息會指出是哪一段連結。
+- 寫入路徑必須在 home、專案目錄，或 `CLAUDE_CONFIG_DIR`、`CODEX_HOME`、`COPILOT_HOME` 指向的資料夾內（後三者只在沒有 `--home`、`XA_HOME` 時）。目標檔本身是 symlink 時，目標與這些根都取真實路徑再比較。專案內的連結會檢查實際指向的位置；讀 `.mcp.json` 與 `.gitignore` 前也會檢查。路徑跑到外面時，訊息會指出是哪一段連結。
 - 輸出前把名稱、路徑裡的控制字元轉成 `\xNN`。TAB 除外，以保留 diff 與表格的排版。
 - 建議的指令只放入只含安全字元的路徑與 skill 名稱。含有 shell 會處理的字元時，指令改用佔位字（例如 `xa skills link <the name below>`），路徑或名稱單獨印成一行，請你自己加引號。刪除殘留資料夾時，xa 不印出任何刪除指令。
   - PowerShell 把排版引號（U+2018 到 U+201F，例如 `‘`、`’`、`“`、`”`）當成引號，所以它們也算不安全的字元。
@@ -345,7 +396,7 @@ NAME 必須和磁碟上的名稱完全相同。只差在大小寫時 exit 2，�
 - Linux 與 macOS：symlink。專案層與使用者層用同一條規則：
   - 先取實際路徑：`real_parent = realpath(連結所在的資料夾)`、`real_target = realpath(目標)`。
   - 兩者都在同一個根目錄底下時（專案層是專案根目錄的實際路徑，使用者層是 home 的實際路徑），存 `relpath(real_target, real_parent)`。
-  - 否則存目標的絕對實際路徑。
+  - 否則存目標的絕對實際路徑。例如 `<claude>` 在 home 外時（`CLAUDE_CONFIG_DIR`），`<claude>/skills/<名稱>` 存 `~/.agents/skills/<名稱>` 的絕對實際路徑。
   - 用實際路徑的原因：系統從連結「實際所在」的資料夾解析相對路徑。例如 `~/.claude` 是指向 `~/dotfiles/claude` 的 symlink 時，`~/.claude/skills/x` 存的是 `../../../.agents/skills/x`；`~/.claude` 與 `~/.agents` 都指向同一個 dotfiles 資料夾時，存 `../../agents/skills/x`。
 - 讀連結時，相對的內容從連結所在資料夾的實際路徑算起，再用使用者看得懂的路徑顯示。
 - 已經正確的連結（相對或絕對）都算 OK，不會重建。
@@ -354,10 +405,19 @@ NAME 必須和磁碟上的名稱完全相同。只差在大小寫時 exit 2，�
 
 - 位置：`~/.agents/xa/backups/<時間>/`，保留相對於 home 的路徑。
 - 專案的檔放在 `projects/<專案資料夾名>/` 底下。
-- `CODEX_HOME`、`COPILOT_HOME` 在 home 外時，放在 `env-CODEX_HOME/`、`env-COPILOT_HOME/` 底下。
+- `CLAUDE_CONFIG_DIR`、`CODEX_HOME`、`COPILOT_HOME` 指向的資料夾在 home 外時，放在 `env-CLAUDE_CONFIG_DIR/`、`env-CODEX_HOME/`、`env-COPILOT_HOME/` 底下。
 - 備份可能含機密，例如舊的 `.codex/config.toml` 裡的 `env` 值。
 - 非 Windows：備份資料夾的權限是 0700。
 - 備份隨時可以刪除。xa 不會自動清理。
+
+## 限制
+
+- Copilot CLI 的 `--config-dir` 是命令列選項，xa 看不到。
+- Windows 與 WSL 是兩個家目錄。在 Windows 執行的 xa 寫的檔，WSL 內的工具讀不到，反過來也一樣。
+- 在 WSL 設 `CODEX_HOME=/mnt/c/...` 來共用 Codex 設定時，兩邊的 xa 會寫同一個 `AGENTS.md`；兩邊的 `shared.md` 不同時會互相覆蓋。
+- `CLAUDE_CONFIG_DIR` 是空字串、或寫在 managed settings 時，Claude Code 的行為沒有測過。xa 把空字串當成沒有設定，也不讀 managed settings。
+- agy 不列出本身是連結的 skill 資料夾：只在 Windows 實測過（agy 1.5.30），所以相關的訊息標明 `(tested on Windows)`。
+- `SKILL.md` 本身是 symlink 時，Claude Code 與 Copilot CLI 會不會列出那個 skill 沒有測過。
 
 ## 開發
 

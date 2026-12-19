@@ -29,6 +29,8 @@ from xa.fsutil import (
     ensure_within,
     home_display,
     rel_display,
+    same_path,
+    strip_extended_prefix,
     to_newline,
 )
 from xa.homes import UserDirs, refuse_home_project
@@ -571,23 +573,40 @@ def toml_key(text: str) -> str:
     return f"'{text}'"
 
 
-def codex_trust_table(project: Path) -> list[str]:
-    """The Codex config.toml table that trusts project.
+def trust_path(project: Path) -> str:
+    """The project folder as Codex finds it in its trust list: the real path (links resolved).
 
-    A table, not an inline `projects = {...}`: Codex writes its own
-    [projects.'...'] tables, and an inline table next to them breaks the file.
-    The path is spelled as Codex sees the working folder: on Windows an
-    upper-case drive letter and backslashes.
+    A key that is the real path counts from the real path and from a link to it;
+    a key spelled through a link does not count from the real path, and on Linux
+    not even from the link (docs/research/22 section 5.1, 23 section 4.6, tested).
+    On Windows: an upper-case drive letter and backslashes, without the extended-length prefix.
     """
-    path = os.path.abspath(project)
+    path = strip_extended_prefix(os.path.realpath(project))
     drive, rest = os.path.splitdrive(path)
     if len(drive) == 2 and drive[1] == ":":
         path = drive.upper() + rest
-    return [f"[projects.{toml_key(path)}]", 'trust_level = "trusted"']
+    return path
+
+
+def codex_trust_table(project: Path) -> list[str]:
+    """The Codex config.toml table that trusts project (see trust_path for the key).
+
+    A table, not an inline `projects = {...}`: Codex writes its own
+    [projects.'...'] tables, and an inline table next to them breaks the file.
+    """
+    return [f"[projects.{toml_key(trust_path(project))}]", 'trust_level = "trusted"']
 
 
 def headless_notes(project: Path, dirs: UserDirs) -> list[str]:
-    config = home_display(dirs.codex / "config.toml", dirs.home)
+    problem = dirs.problem("codex")
+    config = home_display(dirs.codex / "config.toml", dirs.home) if dirs.codex else "$CODEX_HOME/config.toml"
+    given = os.path.abspath(project)
+    key_note = []
+    if not same_path(given, trust_path(project)):
+        key_note.append(
+            f"note: the key above is the real path of {Path(given).as_posix()}, not the path you gave: Codex looks "
+            "projects up by their real path."
+        )
     return [
         (
             "note: Codex reads .codex/config.toml only in a trusted project. Once you trust it, Codex runs every "
@@ -595,6 +614,8 @@ def headless_notes(project: Path, dirs: UserDirs) -> list[str]:
             f"not trusted yet, add to {config}:"
         ),
         *(INDENT + line for line in codex_trust_table(project)),
+        *key_note,
+        *([f"note: {problem.message()} {problem.fix()}"] if problem else []),
         (
             "note: codex exec also refuses MCP tool calls that are not approved. Approve each tool in "
             ".codex/config.toml, outside the xa block:"
@@ -616,7 +637,8 @@ def run_mcp(
 ) -> int:
     if not project.is_dir():
         raise XaError(f"project folder {project.as_posix()} not found")
-    refuse_home_project(project, home, "mcp")
+    dirs = dirs or UserDirs.for_home(home)
+    refuse_home_project(project, home, "mcp", dirs.claude)
     plan = plan_mcp(project, prune)
     scope = Scope.for_project(project, Backup(home))
     say(*(f"warning: {warning}" for warning in plan.warnings))
@@ -632,5 +654,5 @@ def run_mcp(
     )
     if plan.approvals:
         say(APPROVALS_WARNING, *(f"  {line}" for line in plan.approvals))
-    say(*headless_notes(project, dirs or UserDirs.for_home(home)))
+    say(*headless_notes(project, dirs))
     return 1 if failed else 0

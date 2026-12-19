@@ -516,7 +516,10 @@ def test_doctor_reports_whole_claude_skills_link(home, project, run_xa):
 
 def test_doctor_warns_about_tool_home_variables(home, project, tmp_path, monkeypatch, run_xa):
     # Item 10: only when --home and XA_HOME are not given.
+    # Batch 5, M1: xa now follows a usable CLAUDE_CONFIG_DIR, so the old claude-config-dir-set warning is gone.
     good_project(project)
+    (tmp_path / "copilot-home").mkdir()
+    (tmp_path / "claude-config").mkdir()
     monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "copilot-home"))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
     _, findings = run(run_xa, project)
@@ -524,7 +527,7 @@ def test_doctor_warns_about_tool_home_variables(home, project, tmp_path, monkeyp
     monkeypatch.delenv("XA_HOME")
     _, findings = run(run_xa, project)
     assert level_of(findings, "copilot-home-set") == "warning"
-    assert level_of(findings, "claude-config-dir-set") == "warning"
+    assert not [code for code in codes(findings) if code.startswith("claude-config-dir")]
 
 
 def test_doctor_warns_about_codex_override(home, project, run_xa):
@@ -594,6 +597,7 @@ def test_doctor_copilot_home_fix_names_the_real_folder(home, project, tmp_path, 
     # Item 9: a fix the user can follow; xa has no command for it.
     good_project(project)
     copilot_home = tmp_path / "copilot-home"
+    copilot_home.mkdir()  # batch 5, M4: COPILOT_HOME must name an existing folder
     monkeypatch.setenv("COPILOT_HOME", str(copilot_home))
     monkeypatch.delenv("XA_HOME")
     _, findings = run(run_xa, project)
@@ -616,6 +620,7 @@ def test_doctor_codex_override_fix_uses_codex_home(home, project, tmp_path, monk
     # Item 9: name the AGENTS.md that Codex really reads.
     good_project(project)
     codex_home = tmp_path / "codex-home"
+    codex_home.mkdir()  # batch 5, M4: CODEX_HOME must name an existing folder
     write(home / ".agents" / "instructions" / "shared.md", "shared\n")
     monkeypatch.setenv("CODEX_HOME", str(codex_home))
     monkeypatch.delenv("XA_HOME")
