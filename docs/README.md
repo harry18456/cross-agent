@@ -24,6 +24,7 @@
 | rulesync 的隔離試用 | [research/17](research/17-rulesync-trial.md) |
 | 模板的端到端實測 | [research/18](research/18-kit-e2e-verification.md) |
 | 全域層的暫時探針 | [research/19](research/19-global-layer-probes.md) |
+| 三個作業系統的使用者層路徑 | [research/20](research/20-global-paths-by-os.md) |
 | xa 在 Linux（WSL）的實測 | [research/21](research/21-linux-wsl-verification.md) |
 
 本檔其他章節仍是研究的整理，維持中性寫法。
@@ -51,6 +52,7 @@
 | [research/17-rulesync-trial.md](research/17-rulesync-trial.md) | rulesync 與 ai-rulez 的隔離試用 | 完成 |
 | [research/18-kit-e2e-verification.md](research/18-kit-e2e-verification.md) | 模板與交接 skill 的端到端實測：三棒接力 | 完成 |
 | [research/19-global-layer-probes.md](research/19-global-layer-probes.md) | 全域層的暫時探針：Claude 單一 skill junction、`agy` 全域指令檔 | 完成 |
+| [research/20-global-paths-by-os.md](research/20-global-paths-by-os.md) | 三個作業系統的使用者層路徑、環境變數、symlink，以及和 xa 的比對 | 完成 |
 | [research/21-linux-wsl-verification.md](research/21-linux-wsl-verification.md) | xa 在 Linux（WSL）的實測：symlink、權限、單元測試 | 完成 |
 
 每份文件的規則：
