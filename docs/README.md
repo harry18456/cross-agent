@@ -27,6 +27,7 @@
 | 三個作業系統的使用者層路徑 | [research/20](research/20-global-paths-by-os.md) |
 | xa 在 Linux（WSL）的實測 | [research/21](research/21-linux-wsl-verification.md) |
 | 設定資料夾被環境變數搬動時的實測 | [research/22](research/22-config-dir-probes.md) |
+| Linux 上各工具實際讀哪些檔 | [research/23](research/23-linux-tool-probes.md) |
 
 本檔其他章節仍是研究的整理，維持中性寫法。
 
@@ -56,6 +57,7 @@
 | [research/20-global-paths-by-os.md](research/20-global-paths-by-os.md) | 三個作業系統的使用者層路徑、環境變數、symlink，以及和 xa 的比對 | 完成 |
 | [research/21-linux-wsl-verification.md](research/21-linux-wsl-verification.md) | xa 在 Linux（WSL）的實測：symlink、權限、單元測試 | 完成 |
 | [research/22-config-dir-probes.md](research/22-config-dir-probes.md) | `CLAUDE_CONFIG_DIR`、`CODEX_HOME`、`COPILOT_HOME` 的隔離實測（Windows），以及不登入的觀察方法 | 完成 |
+| [research/23-linux-tool-probes.md](research/23-linux-tool-probes.md) | Claude Code、Codex、Copilot CLI 在 Linux（WSL）的讀檔實測：symlink、檔名大小寫、XDG、設定資料夾變數、Codex 信任表 | 完成 |
 
 每份文件的規則：
 

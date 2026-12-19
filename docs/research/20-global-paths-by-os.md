@@ -377,6 +377,20 @@
 | 11 | Copilot CLI 在 Windows 上 `HOME` 與 `USERPROFILE` 不同時，讀哪個 `.copilot` | 文件沒有記載。這一項在 Windows 就能測 | 用 `16` 的 `instruction list --json`，只改 `HOME` |
 | 12 | Copilot CLI 的 `COPILOT_HOME` 以 `~` 開頭時是否展開 | 文件沒有記載 | `COPILOT_HOME='~/x'` 搭配 `instruction list --json` |
 
+### 7.1 後續的實測（2026-12-19）
+
+| # | 結果 | 出處 |
+|---|---|---|
+| 1 | 讀 `$CLAUDE_CONFIG_DIR/skills`，不讀 `~/.claude/skills` | `22` §3（Windows）、`23` §3.6（Linux） |
+| 2 | 兩個位置都不讀。設定資料夾是 `~/.claude` 或 `CLAUDE_CONFIG_DIR` | `23` §3.5 |
+| 4 | 三個工具都跟隨，相對與絕對的連結都可以 | `23` §3.1、§3.2、§4.1、§5.2 |
+| 5 | 不列出 | `23` §4.2 |
+| 6 | 三個工具都讀 Linux 的 `$HOME` | `23` §6.1 |
+| 10 | Claude Code 與 Codex 都不接受大小寫不同的檔名。`agy` 沒有測 | `23` §3.4、§4.3 |
+| 11、12 | Windows 上用 `USERPROFILE`；`~` 不展開 | `22` §6、`23` §5.3 |
+
+還沒有答案：第 3 項（WSL 沒有 `agy`），第 7 到 9 項（沒有 macOS）。
+
 ## 8. 來源
 
 全部在 2026-12-19 讀取。標「實測」的是本機 Windows 11 的輸出。
