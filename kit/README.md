@@ -359,8 +359,12 @@ NAME 必須和磁碟上的名稱完全相同。只差在大小寫（A 到 Z）�
 共通：
 
 - 只從 PATH 上的絕對路徑找 git，不用目前目錄裡的 git。不經過 shell，有 timeout。
-- 加上 `-c core.fsmonitor=false`、`-c safe.bareRepository=explicit`、`-c core.virtualFilesystem=`：repo 的設定不能讓 git 執行指令，專案裡內嵌的 bare repo 也不會被採用。實測：一般的 `git check-ignore` 會執行 `core.fsmonitor` 指向的程式，加了這些設定就不會。
-- 限制：專案自己帶著 `.git/`（例如從壓縮檔解開，不是 `git clone`）時，它的 config 仍然可以讓 git 讀網路路徑，例如 `core.excludesFile`、`include.path`、`core.worktree`；內容是 `gitdir:` 的 `.git` 檔也可以。`git clone` 產生的 config 不受 repo 內容控制。
+- 加上 `-c core.fsmonitor=false`、`-c safe.bareRepository=explicit`、`-c core.virtualFilesystem=`：擋住 repo 的設定讓 git 執行指令的三種已知做法，專案裡內嵌的 bare repo 也不會被採用。實測：一般的 `git check-ignore` 會執行 `core.fsmonitor` 指向的程式，加了這些設定就不會。這不是完整的保證，見下一項。
+- 限制：專案自己帶著 `.git/`（例如從壓縮檔解開，不是 `git clone`）時，xa 呼叫的 git 會採用它的 config。`git clone` 產生的 config 不受 repo 內容控制。
+  - config 可以讓 git 執行指令。已重現的做法：partial clone 的設定加上 `core.sshCommand`，再讓 index 缺少物件；`xa doctor` 與 `xa mcp` 都會觸發（Windows git 2.45.1、WSL git 2.43.0）。
+  - config 可以讓 git 讀網路路徑，例如 `core.excludesFile`、`include.path`；內容是 `gitdir:` 的 `.git` 檔也可以。
+  - `core.worktree` 可以讓 xa 採用專案上層的 `.gitignore`。
+  - 所以不要在來路不明、又自帶 `.git/` 的資料夾執行 xa。見「限制」。
 - 限制：`safe.bareRepository` 需要 git 2.38 以上，舊版會忽略它。
 - 沒有 git、不是 git repo、逾時，或 git 回報錯誤時，改讀專案的 `.gitignore`：
   - 只做整行比對，不認得萬用字元。開頭的 `/` 可有可無。
@@ -386,6 +390,7 @@ NAME 必須和磁碟上的名稱完全相同。只差在大小寫（A 到 Z）�
 - 建議的指令只放入只含安全字元的路徑與 skill 名稱。含有 shell 會處理的字元時，指令改用佔位字（例如 `xa skills link <the name below>`），路徑或名稱單獨印成一行，請你自己加引號。刪除殘留資料夾時，xa 不印出任何刪除指令。
   - PowerShell 把排版引號（U+2018 到 U+201F，例如 `‘`、`’`、`“`、`”`）當成引號，所以它們也算不安全的字元。
 - repo 裡的任何檔案都不應該讓 `doctor`、`mcp`、`init`、`link` 以 traceback 結束。巢狀太深的檔走「無法解析」的路徑；萬一還是遇到太深的遞迴，xa 印出一行錯誤並以代碼 1 結束。
+  - 已知的例外：`.mcp.json`、`.codex/config.toml`、`.agents/mcp_config.json` 裡有 5000 位數以上的整數時，xa 以 traceback 結束，`doctor` 的其他發現也不會印出。
 - 不開啟從檔案內容讀到的網路路徑（`\\server\share`、`//server/share`、`\\?\UNC\`、`\\.\`、NT 寫法的 `\??\UNC\` 與 `\??\GLOBALROOT\Device\Mup\` 等，斜線方向都算），只看字串判斷：開啟它可能把 Windows 的登入資訊送給那台機器。適用：`AGENTS.md` 與共用指令來源裡的 `@` 路徑、產生檔標頭記錄的來源路徑。
   - 不在範圍內：專案裡指向網路位置的連結本身（例如 `AGENTS.md` 是 symlink）。這種連結要在可以建立 symlink 的環境 checkout 才會出現。
 - skill 名稱只能是單一資料夾名稱：不能有 `/`、`\`、`:`、`..`，不能以 `.` 開頭，不能以 `.` 或空白結尾。
@@ -411,6 +416,39 @@ NAME 必須和磁碟上的名稱完全相同。只差在大小寫（A 到 Z）�
 - 備份隨時可以刪除。xa 不會自動清理。
 
 ## 限制
+
+### xa 用在你信任的 repo
+
+xa 的設計對象是你自己的 repo，以及從可信來源 `git clone` 的 repo（決策 `0011`）。在來路不明的 repo 執行 xa 不安全，下面的已知問題沒有修。除了標明「沒有重現」的一項，每一項都在 2026-12-19 的複查重現過。
+
+會被惡意 repo 利用的：
+
+- 專案自帶的 `.git/` 可以讓 xa 呼叫的 git 執行指令（見「git 是否忽略」的限制）。
+- 設定檔裡的巨大整數讓 xa 以 traceback 結束，`doctor` 的其他警告不會顯示（見「安全設計」）。
+- `.codex/config.toml` 在 xa 區塊外的工具核准：`xa mcp` 拒絕寫入時（標記損壞、巢狀太深、`agy` 的檔多一個 server）不會列出它們。`xa doctor` 也不列。
+- 輸出只跳脫控制字元。U+202E 這類 Unicode 排版字元會原樣印出，過長的名稱也不截斷。`.gitignore` 的規則文字會放進訊息，所以有效的規則可以夾帶誤導的句子。
+- `.agents` 是指向專案外的連結時，`xa link` 會建立指向外面的連結，`xa doctor` 把外面的 skill 當成專案的 skill 列出，而且不報錯。
+- `SKILL.md` 與 `HANDOFF.md` 的 frontmatter 解析遇到很長的行會變慢。實測（這台機器）：一行有 4 萬個空白時約 3 秒，1 萬個時約 0.3 秒，越長越慢。
+- 在 Linux、macOS 上，專案的 `.gitignore` 是 FIFO（具名管道）時，`xa doctor` 會卡 15 秒才繼續。
+- 沒有重現：刪除殘留資料夾的過程中，有人在本機同時把子資料夾換成連結時，xa 可能刪到連結的目標。靜態的 repo 做不到這件事。
+- 遮罩只是盡量做。已知會漏：黏在一起的 `-HAuthorization: Bearer x`、`--env=NAME=VALUE`、`-u user:pass`、單獨出現的 token。已知會多遮：`--connect-timeout 30`、`PORT=8080` 這類一般的值。
+
+正常使用也可能遇到的：
+
+- 經由 junction 或 symlink 開啟「repo 子資料夾裡的專案」時，`.gitignore` 的根會算錯。`xa init` 每執行一次就再補一次同樣的行；連結所在的資料夾另有 `.gitignore` 時，`xa init` 可能回報 OK 而沒有補行。用真實路徑開啟專案就不會發生。
+- 專案的 `.gitignore` 本身是 symlink 時，git 不讀它，`xa init` 每執行一次就再補一次同樣的行。
+- 較深的 `.gitignore`（例如 `.claude/.gitignore`）讀不到時，xa 改用只做整行比對的讀法，可能多補一行。
+- 在 Windows 上，`.gitignore` 的判斷不分大小寫。規則寫成 `handoff.md` 時，xa 判斷已忽略而不補行；Linux 的隊友 clone 後，`HANDOFF.md` 不會被忽略。
+- `skill-name-case` 只比 A 到 Z 的大小寫。`É` 與 `é` 這類名稱在 Windows 與 macOS 也會衝突，xa 偵測不到。
+- 加了 `--home`、而專案在真的家目錄底下時，`xa doctor` 往上檢查 `CLAUDE.md` 會把真的 `~/.claude/CLAUDE.md` 報成 `claude-md-shadows-agents-md`。它只檢查，不寫入。
+
+沒有實測的環境：
+
+- macOS。
+- Linux 上的 Python 3.11（實測的是 WSL 的 Python 3.12.3）。
+- Linux 上的 `agy`。
+
+### 其他
 
 - Copilot CLI 的 `--config-dir` 是命令列選項，xa 看不到。
 - Windows 與 WSL 是兩個家目錄。在 Windows 執行的 xa 寫的檔，WSL 內的工具讀不到，反過來也一樣。

@@ -24,6 +24,7 @@
 | [0008](0008-mcp-config-single-source.md) | MCP 設定：專案層以 `.mcp.json` 為來源 | 範圍較小的問題 1 | 已實測 |
 | [0009](0009-own-tool-not-generator.md) | 同步工具：用自己的小工具 xa，不用 rulesync | `0002`、`0003`、`0008` 的實作 | 已實作 |
 | [0010](0010-project-layer-first.md) | 範圍：以專案層為主，全域層選用 | 使用者的問題：影響全域還是專案 | 已實作 |
+| [0011](0011-trust-boundary.md) | 信任邊界：xa 用在你信任的 repo | 使用者的問題：這些處理都必要嗎 | 已決定 |
 
 ## 合起來的樣子
 

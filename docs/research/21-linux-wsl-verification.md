@@ -163,7 +163,9 @@ Linux 區分檔名的大小寫。下列是實測到的行為：
 
 修正後，實作的子 agent 在同一個 WSL 重跑單元測試（Python 3.12.3，離線）：947 passed、17 skipped、0 failed。這次沒有收集端到端測試。ruff 與 uv 相關的測試被跳過，原因是離線環境缺少套件快取。
 
-還沒做：在 Linux 用真的 Python 3.11 執行（第 8 節第 2 項）。
+之後的一批（`c14d02a`，全域路徑）由實作的子 agent 在同一個 WSL 重跑：1080 passed、19 skipped、0 failed（Python 3.12.3，離線）。
+
+沒有做：在 Linux 用真的 Python 3.11 執行（第 8 節第 2 項）。依決策 `0011` 收尾時決定不做，已寫進 `kit/README.md` 的「限制」。
 
 ## 7. 在 WSL 留下的變化
 
