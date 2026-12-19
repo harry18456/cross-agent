@@ -2,14 +2,35 @@
 
 - 研究日期：2026-12-14 到 2026-12-17
 - 目標工具：Claude Code、Codex CLI、Antigravity CLI（`agy`）、GitHub Copilot CLI
-- 階段：第一輪（`01` 到 `09`）完成。第二輪（`10` 到 `15`）只剩 `15`，它在 2026-12-17 暫停。**尚未決定任何方案。**
-- 本檔的用途：整理事實、選項、還不知道的事。本檔不含建議。
-- 本檔已併入 `10` 到 `14`。`15` 完成後會再補。
+- 階段：研究的第一輪（`01` 到 `09`）與第二輪（`10` 到 `15`）完成。第二階段（決定與實作）從 2026-12-18 開始，進行中。
+- 本檔的用途：整理事實、選項、還不知道的事。本檔不含建議；決定寫在 [decisions/](decisions/README.md)。
+- 本檔已併入 `10` 到 `15`。
 
 ## 研究問題
 
 工程師同時使用多個 coding agent。
 知識與 context 要怎麼保存，才能在 agent 之間順暢切換？
+
+## 第二階段：決定與實作
+
+研究完成後，使用者把決定交給主 agent。主 agent 依研究結果決定，subagent 實作與測試。
+
+| 內容 | 位置 |
+|---|---|
+| 決定與原因 | [decisions/](decisions/README.md) |
+| 範圍：以專案層為主，全域層選用 | [decisions/0010](decisions/0010-project-layer-first.md) |
+| xa 可以用在哪些 repo，以及已知的問題 | [decisions/0011](decisions/0011-trust-boundary.md)、`kit/README.md` 的「限制」 |
+| 實作：`xa` 小工具、專案模板、`handoff` 與 `resume` skill | `../kit/` |
+| Copilot CLI 的本機實測 | [research/16](research/16-copilot-cli-local.md) |
+| rulesync 的隔離試用 | [research/17](research/17-rulesync-trial.md) |
+| 模板的端到端實測 | [research/18](research/18-kit-e2e-verification.md) |
+| 全域層的暫時探針 | [research/19](research/19-global-layer-probes.md) |
+| 三個作業系統的使用者層路徑 | [research/20](research/20-global-paths-by-os.md) |
+| xa 在 Linux（WSL）的實測 | [research/21](research/21-linux-wsl-verification.md) |
+| 設定資料夾被環境變數搬動時的實測 | [research/22](research/22-config-dir-probes.md) |
+| Linux 上各工具實際讀哪些檔 | [research/23](research/23-linux-tool-probes.md) |
+
+本檔其他章節仍是研究的整理，維持中性寫法。
 
 ## 文件索引
 
@@ -29,7 +50,15 @@
 | [research/12-codebus-local-profile.md](research/12-codebus-local-profile.md) | codebus 的本機紀錄：一個 LLM wiki 加 MCP 的實作 | 完成；只用本機資料 |
 | [research/13-knowledge-saas-context-products.md](research/13-knowledge-saas-context-products.md) | 知識庫 SaaS（Notion 等）與現成的 context 產品 | 完成 |
 | [research/14-product-integrated-context.md](research/14-product-integrated-context.md) | 整合在產品裡的共用 context：多 agent 終端機、各家平台 | 完成 |
-| [research/15-landscape-scan.md](research/15-landscape-scan.md) | 廣度掃描：找出前面沒有涵蓋的做法家族 | 已暫停；初稿已寫出，補查與檢查還沒做 |
+| [research/15-landscape-scan.md](research/15-landscape-scan.md) | 廣度掃描：找出前面沒有涵蓋的做法家族 | 完成 |
+| [research/16-copilot-cli-local.md](research/16-copilot-cli-local.md) | Copilot CLI 的本機實測（離線模式） | 完成 |
+| [research/17-rulesync-trial.md](research/17-rulesync-trial.md) | rulesync 與 ai-rulez 的隔離試用 | 完成 |
+| [research/18-kit-e2e-verification.md](research/18-kit-e2e-verification.md) | 模板與交接 skill 的端到端實測：三棒接力 | 完成 |
+| [research/19-global-layer-probes.md](research/19-global-layer-probes.md) | 全域層的暫時探針：Claude 單一 skill junction、`agy` 全域指令檔 | 完成 |
+| [research/20-global-paths-by-os.md](research/20-global-paths-by-os.md) | 三個作業系統的使用者層路徑、環境變數、symlink，以及和 xa 的比對 | 完成 |
+| [research/21-linux-wsl-verification.md](research/21-linux-wsl-verification.md) | xa 在 Linux（WSL）的實測：symlink、權限、單元測試 | 完成 |
+| [research/22-config-dir-probes.md](research/22-config-dir-probes.md) | `CLAUDE_CONFIG_DIR`、`CODEX_HOME`、`COPILOT_HOME` 的隔離實測（Windows），以及不登入的觀察方法 | 完成 |
+| [research/23-linux-tool-probes.md](research/23-linux-tool-probes.md) | Claude Code、Codex、Copilot CLI 在 Linux（WSL）的讀檔實測：symlink、檔名大小寫、XDG、設定資料夾變數、Codex 信任表 | 完成 |
 
 每份文件的規則：
 
@@ -147,32 +176,33 @@
 
 ## 相容性矩陣
 
-這一節合併 `01` 到 `05`、`08`、`09` 的結果。來源連結在對應的研究檔內。
+這一節合併 `01` 到 `05`、`08`、`09`、`16` 的結果。來源連結在對應的研究檔內。
 
 - 版本：Claude Code 2.1.346、Codex CLI 0.177.4、`agy` 1.5.30、Copilot CLI 1.0.125。
 - 標「實測」的格子：本機執行後確認，細節在 `09`。
 - 沒有標記的格子：依據是官方文件或原始碼，沒有在本機執行。
-- Copilot CLI 整欄都沒有實測。
+- Copilot CLI 欄：`16` 用 1.0.128 的離線模式實測了大部分格子，標「實測，`16`」。離線模式不呼叫模型，只記錄 CLI 送給模型的內容。
 
 ### 專案層指令檔
 
 | 項目 | Claude Code | Codex CLI | `agy` | Copilot CLI |
 |---|---|---|---|---|
-| `AGENTS.md` | 讀，有條件（註 1；實測） | 讀（實測） | 讀（實測） | 讀 |
-| `CLAUDE.md` | 讀（實測） | 預設不讀（註 2；實測） | 不讀（實測） | 讀 |
+| `AGENTS.md` | 讀，有條件（註 1；實測） | 讀（實測） | 讀（實測） | 讀（實測，`16`） |
+| `CLAUDE.md` | 讀（實測） | 預設不讀（註 2；實測） | 不讀（實測） | 讀（實測，`16`） |
 | `GEMINI.md` | 不讀 | 預設不讀（註 2） | 讀 | 讀 |
 | `.github/copilot-instructions.md` | 不讀 | 不讀，也無法設定 | 不讀 | 讀 |
-| `.claude/rules/*.md` | 讀（實測） | 不讀 | 不讀 | 讀 |
+| `.claude/rules/*.md` | 讀（實測） | 不讀 | 不讀 | 讀；沒有 frontmatter 時整份放入（實測，`16`） |
 | 子目錄的 `AGENTS.md` | 讀到該目錄的檔案時才載入 | 只讀 project root 到 cwd 之間的每一層 | 不讀 | 官方兩頁說法不一致 |
-| 多個指令檔並存 | 預設二選一（註 1；實測） | 每個目錄只取一個檔 | 全部累加 | 全部合併，沒有優先序（註 3） |
-| 引用語法 | `@path`，內嵌內容（實測）；最多 4 層 | 沒有。`@` 開頭的行以原文保留（實測） | `@[label](path)` 內嵌（實測）；`@file` 不內嵌（實測） | `@相對路徑`，可以遞迴；`GEMINI.md` 內不展開 |
+| 多個指令檔並存 | 預設二選一（註 1；實測） | 每個目錄只取一個檔 | 全部累加 | 全部合併（註 3；實測，`16`） |
+| 引用語法 | `@path`，內嵌內容（實測）；最多 4 層 | 沒有。`@` 開頭的行以原文保留（實測） | `@[label](path)` 內嵌（實測）；`@file` 不內嵌（實測） | `@相對路徑` 內嵌（實測，`16`）；遞迴沒有測；`GEMINI.md` 內不展開 |
 | 大小限制 | 建議每檔少於 200 行 | 合計 32 KiB，超過截斷 | 單檔 24,000 bytes，超過截斷 | 官方文件沒有寫數值 |
 
 - 註 1：Claude Code 從 v2.1.277 起讀 `AGENTS.md`。專案目錄或上層有 `CLAUDE.md`、`.claude/CLAUDE.md`、`CLAUDE.local.md` 任一個時，它預設不讀 `AGENTS.md`。`/config` 的 Project instructions 設成 `claude-md-and-agents-md` 後，兩種檔案都讀。
   - 實測確認：`CLAUDE.md` 與 `CLAUDE.local.md` 都會讓 `AGENTS.md` 停止載入。`.claude/rules/` 不會。使用者層的 `~/.claude/CLAUDE.md` 也不會。
-  - 沒有實測：`claude-md-and-agents-md` 這個設定。
+  - 實測（`18` §6）：設定鍵是 `pluginConfigs["cc-plugin-agents-md@builtin"].options.instructionFiles`。值為 `claude-md-and-agents-md` 時兩個檔都載入。這個鍵只從使用者設定、`--settings`、managed settings 讀取。
+  - 實測（`18` §3）：`--setting-sources` 不含 `user`，而且專案在家目錄底下時，`~/.claude/CLAUDE.md` 被當成專案檔，`AGENTS.md` 因此不載入。
 - 註 2：Codex 的 `project_doc_fallback_filenames = ["CLAUDE.md"]` 讓它在沒有 `AGENTS.md` 的目錄改讀 `CLAUDE.md`。
-- 註 3：Copilot CLI 的官方文件說，內容完全相同的指令檔會被去重。
+- 註 3：Copilot CLI 只在內容完全相同時去重（文件；實測，`16`）。`CLAUDE.md` 只寫 `@AGENTS.md` 時，`AGENTS.md` 的內容送出 2 次（實測，`16` C3）。
 
 **引用語法互不相容（實測）。** 同一個 `AGENTS.md` 內的兩種引用行，三個工具的處理結果：
 
@@ -180,6 +210,8 @@
 |---|---|---|---|
 | `@other.md` | 內嵌 `other.md` 的內容 | 原文保留，不內嵌 | 不內嵌 |
 | `@[label](other.md)` | 不內嵌 | 原文保留，不內嵌 | 內嵌 `other.md` 的內容 |
+
+Copilot CLI 內嵌 `@other.md`（實測，`16` C7）。`@[label](other.md)` 沒有測。
 
 ### 使用者層（全域）指令檔
 
@@ -192,6 +224,9 @@
 
 - 沒有任何工具讀另一個工具的全域檔。全域檔的位置也沒有標準。
 - `COPILOT_CUSTOM_INSTRUCTIONS_DIRS` 指定的目錄內，文件只列出 `AGENTS.md` 與 `*.instructions.md` 兩種檔名。
+  - 實測（`16` C10）：該目錄的 `AGENTS.md` 只列出路徑，不內嵌，適用範圍限該目錄。`*.instructions.md`（`applyTo: "**"`）整份內嵌。
+- Copilot CLI 讀 `$COPILOT_HOME/copilot-instructions.md`（實測，`16` C8）。`COPILOT_HOME` 預設是 `~/.copilot`。
+- `agy` 讀 `~/.gemini/config/AGENTS.md`（實測，`19`）。
 - 全域檔的引用行為沒有實測。專案層的結果見上表。
 
 ### Skills
@@ -200,12 +235,12 @@
 |---|---|---|---|---|
 | 專案層目錄 | `.claude/skills/` | `.agents/skills/` | `.agents/skills/` | `.github/skills/`、`.agents/skills/`、`.claude/skills/` |
 | 使用者層目錄 | `~/.claude/skills/` | `~/.agents/skills/`、`~/.codex/skills/`（deprecated；註 4） | `~/.agents/skills/`、`~/.gemini/config/skills/`、`~/.gemini/skills/`、`~/.gemini/antigravity-cli/skills/` | `~/.copilot/skills/`、`~/.agents/skills/` |
-| 讀 `.agents/skills/` | 否（實測） | 是（實測） | 是（實測） | 是 |
-| 讀 `~/.agents/skills/` | 否（實測） | 是（實測） | 是，1.5.16 起（實測） | 是 |
-| 讀專案的 `.claude/skills/` | 是（實測） | 否（實測） | 否（實測）；可用 `.agents/skills.json` 指過去（實測） | 是 |
-| 讀 `~/.claude/skills/` | 是 | 否 | 否 | 否 |
-| 整個 skills 目錄是 junction | 跟隨（實測） | 跟隨（實測） | 跟隨（實測） | 文件沒有記載 |
-| 單一 skill 資料夾是 junction | 跟隨（實測） | 跟隨（實測） | **不列出（實測）** | 文件沒有記載 |
+| 讀 `.agents/skills/` | 否（實測） | 是（實測） | 是（實測） | 是（實測，`16`） |
+| 讀 `~/.agents/skills/` | 否（實測） | 是（實測） | 是，1.5.16 起（實測） | 是；設了 `COPILOT_HOME` 時不讀（實測，`16`） |
+| 讀專案的 `.claude/skills/` | 是（實測） | 否（實測） | 否（實測）；可用 `.agents/skills.json` 指過去（實測） | 是（實測，`16`） |
+| 讀 `~/.claude/skills/` | 是；單一 skill junction 也列出（實測，`19`） | 否 | 否 | 否（實測，`16`） |
+| 整個 skills 目錄是 junction | 跟隨（實測） | 跟隨（實測） | 跟隨（實測） | 跟隨（實測，`16`） |
+| 單一 skill 資料夾是 junction | 跟隨（實測） | 跟隨（實測） | **不列出（實測）** | 跟隨（實測，`16`） |
 | skill 資料夾是 symlink | 是 | 是 | 文件沒有記載 | 文件沒有記載 |
 | 指向額外目錄的設定 | `--add-dir` | 沒有這種設定 | `.agents/skills.json` 的 `entries`（實測） | `COPILOT_SKILLS_DIRS`、`skillDirectories`、`/skills add` |
 | frontmatter 有不認得的欄位 | — | 照常列出（實測） | 照常列出（實測） | 文件沒有記載 |
@@ -220,26 +255,31 @@
 - symlink 沒有在本機測，因為這台機器無法建立。
 - `agy` 的 `.agents/skills.json`：changelog 1.5.2 說指向 workspace 之外的項目會被略過。官方文件說絕對路徑與 `~` 路徑可以用。兩者不一致，沒有實測。
 
-**一份實體，三個工具都列出（實測）。** 專案層的配置如下：
+**一份實體，四個工具都列出（實測）。** 專案層的配置如下：
 
 ```
 <專案>/.agents/skills/<name>/SKILL.md          實體
 <專案>/.claude/skills  →  <專案>/.agents/skills   目錄 junction
 ```
 
-Claude Code、Codex、`agy` 都列出同一個 skill。Copilot CLI 沒有測；依文件，它會經由兩個目錄看到同一個 skill，同名時先找到的勝。全域目錄的同一種配置沒有測。
+Claude Code、Codex、`agy` 都列出同一個 skill。Copilot CLI 也只列出 1 次（實測，`16` C5）。全域目錄改用單一 skill 的 junction（實體在 `~/.agents/skills/`），Claude Code 與 `agy` 都列出（實測，`19`）。
 
 ### MCP 設定
 
 | 項目 | Claude Code | Codex CLI | `agy` | Copilot CLI |
 |---|---|---|---|---|
-| 專案層 | `.mcp.json` | `.codex/config.toml`（需 trusted） | `.agents/mcp_config.json` | `.mcp.json`、`.github/mcp.json` |
+| 專案層 | `.mcp.json`（實測，`18` §7） | `.codex/config.toml`（需 trusted；實測，`18` §7） | `.agents/mcp_config.json`（實測，`18` §7） | `.mcp.json`、`.github/mcp.json` |
 | 使用者層 | `~/.claude.json` | `~/.codex/config.toml` | `~/.gemini/config/mcp_config.json` | `~/.copilot/mcp-config.json` |
-| 格式 | JSON，`mcpServers` | TOML，`[mcp_servers.<name>]` | JSON，`mcpServers`；遠端用 `serverUrl` 或 `url` | JSON，`mcpServers`；欄位含 `tools` |
-| 讀專案的 `.mcp.json` | 是 | 否 | 否，會忽略 | 是 |
+| 格式 | JSON，`mcpServers` | TOML，`[mcp_servers.<name>]` | JSON，`mcpServers`；遠端用 `serverUrl` 或 `url` | JSON，`mcpServers`；`tools` 可以省略，預設全部（實測，`16`） |
+| 讀專案的 `.mcp.json` | 是 | 否 | 否，會忽略 | 是；資料夾要先被信任（實測，`16`） |
 | 傳輸 | stdio、http、sse、ws | stdio、Streamable HTTP | stdio、Streamable HTTP；不支援 SSE | `local` 或 `stdio`、`http`（Streamable HTTP）、`sse` |
 
-MCP 的 client 設定檔沒有標準。提案 SEP-2633 在 2026-11-27 關閉，沒有合併。這一節沒有任何實測。
+MCP 的 client 設定檔沒有標準。提案 SEP-2633 在 2026-11-27 關閉，沒有合併。實測：Claude Code、Codex、`agy` 經由各自的設定檔，呼叫到同一個 stdio server（`18` §7）。Copilot CLI 見 `16`（離線模式）。
+
+- `codex exec` 呼叫 MCP 工具前要核准：`mcp_servers.<server>.tools.<tool>.approval_mode = "approve"`。只信任專案不夠（實測，`18` §7）。
+- `agy` 的 headless 模式要在允許清單加 `mcp(<server>/<tool>)`。`agy mcp list` 不列出 `.agents/mcp_config.json` 的 server（實測，`18` §7）。
+- Claude Code 的 `claude -p` 不經核准就載入 `.mcp.json` 的 server。互動模式第一次會詢問（`18` §7）。
+- 用某些 GitHub 帳號時，組織的 Copilot policy 會停用第三方 MCP server（`16` §1.3）。
 
 ### 記憶
 
@@ -260,7 +300,7 @@ MCP 的 client 設定檔沒有標準。提案 SEP-2633 在 2026-11-27 關閉，�
 | 對話紀錄 | `~/.claude/projects/<cwd>/<id>.jsonl` | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` | `~/.gemini/antigravity-cli/conversations/<id>.db`，另有 `transcript.jsonl` | `~/.copilot/session-state/<id>/events.jsonl` |
 | 格式穩定性 | 官方說是內部格式，會改變 | 官方說不是穩定介面 | 沒有文件 | schema 未公開 |
 | 匯出 | `/export`，純文字 | `/export`，Markdown | 沒有 | `/share`、`--share=PATH`，Markdown |
-| headless 指令 | `claude -p`（實測） | `codex exec` | `agy -p`（實測） | `copilot -p` |
+| headless 指令 | `claude -p`（實測） | `codex exec` | `agy -p`（實測） | `copilot -p`（實測，`16`，離線模式） |
 | 當 MCP server | `claude mcp serve`，只開放工具 | 沒有，已移除 | 沒有 | 沒有 |
 | ACP | 需要 adapter | 需要 adapter | `agy acp` | `copilot --acp`，public preview |
 | 官方匯入指令 | `/import codex\|gemini\|cursor` | `/import`：Claude Code、Cursor，含最近的對話 | `agy plugin import claude\|gemini`、`/migrate-agent-settings` | 沒有匯入指令；它直接讀 Claude Code 的專案層檔案 |
@@ -271,6 +311,10 @@ MCP 的 client 設定檔沒有標準。提案 SEP-2633 在 2026-11-27 關閉，�
 - `agy -p` 在輸出導向檔案與 pipe 時都正常（實測）。過去的兩個非 TTY issue 都已關閉。
 - 從 Git Bash 呼叫 `agy -p "/<指令>"` 時，要加 `MSYS_NO_PATHCONV=1`。否則 slash command 會被改寫成路徑（實測）。
 - `agy` 會在執行時自動更新。呼叫它的 script 無法假設版本固定（實測）。
+- `agy -p` 有一個指令被允許清單擋下時，整個回合就結束。結束碼仍是 0，回答是空字串，結果事件的 `denied_actions` 有紀錄（實測，`18` §5.2）。
+- Codex 的 `workspace-write` 沙盒把 `.agents/` 當成唯讀，和 `.git/` 一樣（實測，`18` §5.2）。
+- Codex 在 Windows 用另一個帳號執行 shell 指令。這個帳號建立的部分檔案，例如 Python 3.13 的 `.pytest_cache`，使用者與其他 agent 讀不到也刪不掉（實測，`18` §5.6）。
+- 用繁體中文、不提 skill 名稱要求交接或接手時，三個工具都用了 `handoff` 與 `resume`（實測，`18` §8）。
 
 ### Hooks、subagent、plugin
 
@@ -289,12 +333,12 @@ Hooks 與 subagent 定義沒有標準。Agent Plugins 1.0.0 明文排除這兩�
 |---|---|---|
 | 專案層指令檔 | 4 個（Claude Code 有條件） | `AGENTS.md` |
 | 專案層 skills | 3 個；Claude Code 除外 | `.agents/skills/` |
-| 專案層 skills，加一個目錄 junction | 實測 3 個：Claude Code、Codex、`agy`。Copilot CLI 沒有測 | `.agents/skills/` 是實體；`.claude/skills` 是 junction |
+| 專案層 skills，加一個目錄 junction | 實測 4 個（Copilot CLI 見 `16`） | `.agents/skills/` 是實體；`.claude/skills` 是 junction |
 | 使用者層 skills | 3 個；Claude Code 除外 | `~/.agents/skills/` |
 | 專案層 MCP 設定 | 2 個：Claude Code、Copilot CLI | `.mcp.json` |
 | headless 呼叫 | 4 個 | 各自的 `-p` 或 `exec` 指令 |
 | repo 內的 Markdown 檔 | 4 個 | agent 直接讀檔 |
-| 同一個 MCP server | 4 個（文件；沒有實測） | stdio 或 Streamable HTTP。設定檔要為每個工具各寫一份 |
+| 同一個 MCP server | 4 個。Claude Code、Codex、`agy` 實測（`18` §7）；Copilot CLI 離線模式實測（`16`） | stdio 或 Streamable HTTP。設定檔要為每個工具各寫一份 |
 | 指令檔內的引用語法 | 0 個共通 | 三種語法互不相容 |
 | 全域指令檔 | 0 個 | 沒有共用位置 |
 | 記憶 | 0 個 | 沒有共用格式 |
@@ -338,6 +382,19 @@ Hooks 與 subagent 定義沒有標準。Agent Plugins 1.0.0 明文排除這兩�
 | I | 一個 app 同時開多個 agent（多 agent 終端機、工作區） | 同時看多個 agent、轉送任務 | Better Agent Terminal、Herdr、Warp、Paradev、Emdash | 明列 4 個的有 Herdr、Warp、Paradev、Emdash、AionUi、agent-deck、Rove | 多數不保存知識，也不共用 agent 的設定；產品改名與轉型快 | `14` |
 
 對照組：一個工具跑多家模型。Copilot CLI 可以跑 Claude、GPT、Gemini 模型。opencode 也是這個做法。這個做法減少換工具的次數，代價是放棄各家 CLI 的原生功能。
+
+`15` 另外找到 6 個家族。它們多半屬於組織層，或還是草案，所以沒有列入上表：
+
+| 家族 | 做什麼 | 和四個工具的關係 |
+|---|---|---|
+| 模型 API gateway 與 proxy | 把模型流量改送到一個 gateway，做路由、計費、記錄 | 四個工具都有接點。沒有找到能同時替四個工具注入記憶的 proxy |
+| git 原生的 session 紀錄 | 把對話紀錄或歸因存進 git，例如 Entire CLI | 紀錄跟著 repo 走，但不會自動變成下一個 agent 的 context |
+| 帶 lockfile 的 agent 套件管理 | 把指令、skills、MCP 當相依套件管理，例如 APM | 規格 OpenAPM v0.1 還是 working draft |
+| 跨工具的組織政策派送 | 管理員統一派送設定 | 四家格式不同。跨工具的只找到 Databricks 的 Beta 功能，不含 `agy` |
+| 聊天產品的記憶層 | 瀏覽器聊天頁的記憶 | 到不了四個 CLI |
+| 交換格式草案 | 記憶、trajectory、歸因的中立格式 | 四個工具都還沒實作 |
+
+細節在 `15` §2。
 
 ### 各類別的關鍵事實
 
@@ -429,6 +486,7 @@ Hooks 與 subagent 定義沒有標準。Agent Plugins 1.0.0 明文排除這兩�
 |---|---|---|---|
 | arXiv 2610.30571 | 指令檔和現有程式碼衝突時，agent 跟哪一邊。40 個專案、320 次執行 | 90.1% 跟隨過時的指令檔。加一句「既有程式碼優先」後，跟隨程式碼的比例從 4.2% 升到 91.4% | 量的是指令檔，不是 wiki |
 | Cisco 的研究（2026-04-01） | 記憶污染 | Claude Code 的 `MEMORY.md` 被改寫後，污染跨專案持續存在 | 第三方研究 |
+| 實務者回報（Zenn，2026-12-14） | 換 agent 時的過時文件 | 過時的規格文件讓另一個 agent 把程式碼改回舊方針。作者改用 GitHub Issues 記進度 | 單一案例；第三方（`15` §3） |
 
 ### 索引與 code graph
 
@@ -485,7 +543,7 @@ Hooks 與 subagent 定義沒有標準。Agent Plugins 1.0.0 明文排除這兩�
 - 選項 A：不裝工具。選一個檔當來源，其他工具用原生機制指過去。
   - Claude Code：在 `~/.claude/CLAUDE.md` 寫 `@` 引用。依文件，使用者層的引用不會跳出核准框。本機現有的 `@RTK.md`（同目錄的相對路徑）有被展開。
   - `agy`：在 `~/.gemini/AGENTS.md` 寫 `@[label](path)`。依文件，`~/` 會展開。
-  - Copilot CLI：用 `COPILOT_CUSTOM_INSTRUCTIONS_DIRS` 指向來源目錄。依文件，它只讀該目錄內的 `AGENTS.md` 與 `*.instructions.md`。
+  - Copilot CLI：用 `COPILOT_CUSTOM_INSTRUCTIONS_DIRS` 指向來源目錄。依文件，它只讀該目錄內的 `AGENTS.md` 與 `*.instructions.md`。實測：`AGENTS.md` 不內嵌，要用 `*.instructions.md`（`16` C10）。
   - Codex：沒有引用語法（文件、實測）。它只能直接讀 `~/.codex/AGENTS.md` 這個檔案本身。
   - 這台機器不能建立檔案 symlink（實測）。所以「讓 `~/.codex/AGENTS.md` 成為指向來源的 symlink」需要先開啟 Developer Mode 或提權。
 - 選項 B：用產生器（rulesync 的 global 模式，或 ai-rulez）從一份來源產生 4 個檔。
@@ -630,9 +688,9 @@ Hooks 與 subagent 定義沒有標準。Agent Plugins 1.0.0 明文排除這兩�
 
 ### 只有文件依據，沒有實測
 
-1. GitHub Copilot CLI 的所有行為。
-2. MCP 設定、記憶、hooks、subagent、plugin 四個主題。
-3. 全域目錄的 junction。
+1. GitHub Copilot CLI 的模型回答與 skill 執行。載入行為已在 `16` 實測。
+2. 記憶、hooks、subagent、plugin。MCP 只實測了專案層（`16`、`18` §7），使用者層沒有。
+3. 全域目錄的 junction：只實測了 Claude Code 的單一 skill junction（`19`）。
 4. `agy` 與 Copilot CLI 的全域指令檔引用；任何工具的跨目錄引用。
 5. symlink 形式的指令檔與 skill。
 6. 第二輪提到的所有產品。codebus 除外。
@@ -648,9 +706,9 @@ Hooks 與 subagent 定義沒有標準。Agent Plugins 1.0.0 明文排除這兩�
 
 ## 研究的限制
 
-1. 實測只涵蓋「工具有沒有載入檔案、有沒有列出 skill」。沒有測 skill 的執行、記憶、MCP、session 轉移。
-2. 這台機器沒有安裝 Copilot CLI。`04` 沒有任何本機驗證。
-3. 實測只做了專案層。全域層的測試需要修改全域設定，所以沒有做。
+1. 第一輪的實測只涵蓋「工具有沒有載入檔案、有沒有列出 skill」。第二階段的 `18` 測了 skill 的執行與三棒接力。記憶與 session 轉移沒有實測。
+2. 這台機器沒有安裝 Copilot CLI。`16` 用 npx 執行 1.0.128，在離線模式實測載入行為。這台機器登入的 GitHub 帳號不能使用 Copilot CLI（403），所以沒有真實模型的回答。
+3. 全域層只做了暫時的探針（`19`）：建立、檢查，15 秒內移除。沒有長期修改全域設定。
 4. `agy` 在測試中從 1.5.21 自動更新到 1.5.30。實測結果屬於 1.5.30。
 5. 這個領域變化很快。第一輪事實的日期是 2026-12-14。第二輪是 2026-12-14 或 2026-12-17，各檔有標。
 6. 彙整階段更正了研究檔之間的矛盾，也更正了和實測不符的說法。更正處在原檔內有「彙整階段」標記，清單在 `09` §8。

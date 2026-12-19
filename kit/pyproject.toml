@@ -1,0 +1,61 @@
+[project]
+name = "xa"
+dynamic = ["version"]
+description = "Share instructions, skills and MCP settings across Claude Code, Codex CLI, agy and Copilot CLI."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+xa = "xa.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/xa/__init__.py"
+
+[tool.hatch.build]
+# Do not let a .gitignore (here or in a parent directory) decide what ships.
+# The project templates contain dot paths such as .agents/skills/ that must
+# always be packaged.
+ignore-vcs = true
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/xa"]
+exclude = ["**/__pycache__", "**/*.py[co]", "**/*.xa-tmp"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/xa", "tests", "README.md", "pyproject.toml"]
+exclude = ["**/__pycache__", "**/*.py[co]", "**/*.xa-tmp"]
+
+[dependency-groups]
+dev = [
+    "mypy>=2.5.0",
+    "pytest",
+    "pytest-cov",
+    "ruff>=0.17.8",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "e2e: end-to-end tests that run the installed xa command",
+]
+
+[tool.ruff]
+# Default rules of the locked ruff version. Run: uv run ruff check src tests
+target-version = "py311"
+# The e2e tests start tests/fixtures/mcp_probe_server.py with `python` from PATH,
+# which may be older than xa's Python. Lint it for 3.9 so no fix needs 3.11.
+per-file-target-version = { "tests/fixtures/*.py" = "py39" }
+
+[tool.mypy]
+python_version = "3.11"
+files = ["src/xa"]
+strict = true
+
+[tool.coverage.run]
+source = ["xa"]
+branch = true
