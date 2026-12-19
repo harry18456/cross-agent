@@ -147,7 +147,23 @@ Linux 區分檔名的大小寫。下列是實測到的行為：
 - `requires-python` 是 `>=3.11`，所以 Linux 上用 3.11 的人會遇到。哪些發行版預設是 3.11，這份紀錄沒有查證。
 - 唯一測到這個函式的單元測試只在 Windows 執行，所以之前沒有發現。
 
-這 7 項都已排入下一批修正。修正合併後，這一節會補上處理結果。
+### 6.1 處理結果
+
+2026-12-19 的第四輪修正處理了這 7 項：
+
+| 編號 | 處理 |
+|---|---|
+| 1 | 判斷函式在不是 Windows 的系統直接回 False。新增每個平台都執行的測試 |
+| 2 | 只在 Windows 存在的 API 改用 `sys.platform == "win32"` 判斷。`mypy src --platform linux` 與 `mypy src --platform darwin` 都通過（主 agent 在 Windows 執行） |
+| 3 | 訊息裡的指令依系統決定：Windows 是 `rmdir`，其他系統是 `unlink` |
+| 4 | 兩個測試改用 `fsutil.remove_link` 與 `fsutil.LINK_WORD` |
+| 5 | Linux 與 macOS 的 symlink 改存相對路徑（決策 `0003`）。專案搬移後留下的失效連結，`xa link` 與 `xa init` 會換掉 |
+| 6 | 欄寬至少是表頭寬度加 2 |
+| 7 | `xa doctor` 新增 `agents-md-case`、`skill-md-case`。`xa skills status` 新增 `skill-name-case`、`skill-md-case` |
+
+修正後，實作的子 agent 在同一個 WSL 重跑單元測試（Python 3.12.3，離線）：947 passed、17 skipped、0 failed。這次沒有收集端到端測試。ruff 與 uv 相關的測試被跳過，原因是離線環境缺少套件快取。
+
+還沒做：在 Linux 用真的 Python 3.11 執行（第 8 節第 2 項）。
 
 ## 7. 在 WSL 留下的變化
 

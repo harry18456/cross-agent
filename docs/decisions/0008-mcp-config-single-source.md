@@ -49,3 +49,4 @@
 - `18` §7（已實測）：Claude Code、Codex、`agy` 分別經由 `.mcp.json`、xa 產生的 `.codex/config.toml`、`.agents/mcp_config.json`，呼叫到同一個 stdio server。server 的紀錄有三個工具各自的 `initialize` 與 `tools/call`。
 - 對照組：拿掉產生的檔之後，Codex 與 `agy` 就找不到這個 server。
 - `18` §7.6（已實測）：Codex 接受區塊外的核准表，也接受 `[projects.'<路徑>']` 表格形式的信任設定。`xa mcp` 依此修改提醒（`b2f96e6`）。
+- 2026-12-19 的第四輪修正：`xa mcp` 每次執行都列出區塊外的每個核准，信任提醒也說明信任專案後 Codex 會套用它們。原因：來路不明的 repo 可以預先放好核准表，等 `xa mcp` 補上 server 定義後生效（第四輪安全複查）。

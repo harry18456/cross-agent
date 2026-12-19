@@ -13,12 +13,14 @@ from pathlib import Path
 
 from xa.fsutil import (
     LINK_WORD,
+    REMOVE_LINK_COMMAND,
     UNSAFE_NAME_NOTE,
     Backup,
     Scope,
     XaError,
     command_with,
     create_dir_link,
+    delete_yourself,
     ensure_within,
     entry_state,
     find_leftovers,
@@ -42,7 +44,7 @@ from xa.fsutil import (
 )
 from xa.homes import UserDirs
 from xa.output import emit_json, say
-from xa.report import Finding, format_findings, has_errors, summarize
+from xa.report import Finding, format_findings, has_errors, spelling_findings, summarize
 
 CLAUDE_DIR = ".claude/skills"
 AGENTS_DIR = ".agents/skills"
@@ -119,7 +121,7 @@ def scan(dirs: UserDirs) -> Scan:
                         "error",
                         "skills-dir-link-broken",
                         f"{shown_root} is a {kind} to {root_target}, which does not exist.",
-                        f"Remove the link (rmdir) or restore {root_target}.",
+                        f"Remove the link ({REMOVE_LINK_COMMAND}) or restore {root_target}.",
                     )
                 )
                 continue
@@ -130,7 +132,7 @@ def scan(dirs: UserDirs) -> Scan:
                         "claude-skills-dir-is-link",
                         f"{shown_root} is a {kind} to {root_target}. xa keeps ~/.claude/skills a real folder, with "
                         f"one {LINK_WORD} per shared skill, so Claude-only skills stay out of the other tools.",
-                        "Replace the link with a real folder (rmdir ~/.claude/skills, then create it), then run "
+                        f"Replace the link with a real folder ({REMOVE_LINK_COMMAND} ~/.claude/skills, then create it), then run "
                         "`xa skills link NAME` for each skill in ~/.agents/skills.",
                     )
                 )
@@ -151,6 +153,12 @@ def scan(dirs: UserDirs) -> Scan:
             if kind != "dir" and not os.path.exists(path):
                 instances.append(Instance(name, rel, shown_root, path, kind, target, True, None))
                 continue
+            if kind == "dir":  # a link is reported where its folder is
+                findings.extend(
+                    spelling_findings(
+                        "skill-md-case", path, f"{shown_root}/{name}", "SKILL.md", "the tools do not see this skill"
+                    )
+                )
             if not path.is_dir() or not (path / "SKILL.md").is_file():
                 continue
             instances.append(Instance(name, rel, shown_root, path, kind, target, False, tree_hash(path)))
@@ -158,8 +166,33 @@ def scan(dirs: UserDirs) -> Scan:
     return Scan(roots, instances, dir_links, findings)
 
 
+def _case_clashes(instances: list[Instance]) -> tuple[set[str], list[Finding]]:
+    """Skill names that differ only in case: one name on Windows and macOS, so share and link refuse them.
+
+    Returns their casefolded names and a warning for each.
+    """
+    spellings: dict[str, list[Instance]] = {}
+    for inst in instances:
+        spellings.setdefault(inst.name.casefold(), []).append(inst)
+    clashing = {key for key, group in spellings.items() if len({i.name for i in group}) > 1}
+    out = []
+    for key in sorted(clashing):
+        where = ", ".join(sorted(f"{i.shown_dir}/{i.name}" for i in spellings[key]))
+        out.append(
+            Finding(
+                "warning",
+                "skill-name-case",
+                f"These skills differ only in case: {where}. Windows and macOS treat them as one name, so "
+                "xa skills share and xa skills link refuse them.",
+                "Rename them so the names match exactly (or differ by more than case), then run xa skills status "
+                "again.",
+            )
+        )
+    return clashing, out
+
+
 def _findings(home: Path, instances: list[Instance]) -> list[Finding]:
-    out: list[Finding] = []
+    clashing, out = _case_clashes(instances)
     by_name: dict[str, list[Instance]] = {}
     for inst in instances:
         by_name.setdefault(_group_key(inst.name), []).append(inst)
@@ -172,7 +205,7 @@ def _findings(home: Path, instances: list[Instance]) -> list[Finding]:
                     "error",
                     "skill-link-broken",
                     f"{shown} is a {inst.kind} to {target}, which does not exist.",
-                    f"Remove the link (rmdir) or restore {target}.",
+                    f"Remove the link ({REMOVE_LINK_COMMAND}) or restore {target}.",
                 )
             )
     for _key, group in sorted(by_name.items()):
@@ -193,7 +226,8 @@ def _findings(home: Path, instances: list[Instance]) -> list[Finding]:
                 )
             )
         dirs = {i.dir: i for i in live}
-        if AGENTS_DIR in dirs and not any(i.dir == CLAUDE_DIR for i in group):
+        clash = name.casefold() in clashing  # xa skills link would refuse it
+        if AGENTS_DIR in dirs and not clash and not any(i.dir == CLAUDE_DIR for i in group):
             out.append(
                 Finding(
                     "info",
@@ -252,7 +286,7 @@ def run_status(dirs: UserDirs, as_json: bool = False) -> int:
     if not groups:
         say("No skills found in: " + ", ".join(result.roots))
     else:
-        width = max(len(group[0].name) for group in groups) + 2
+        width = max(len("SKILL"), *(len(group[0].name) for group in groups)) + 2
         where = max(34, max(len(inst.shown_dir) for inst in result.instances) + 2)
         say(f"{'SKILL':<{width}}{'WHERE':<{where}}{'KIND':<10}HASH")
         for group in groups:
@@ -382,7 +416,7 @@ def share(home: Path, name: str, dry_run: bool = False) -> int:
     steps.append(f"create {LINK_WORD} {s_src} -> {s_dst}")
     if dry_run:
         _print_plan(steps)
-        _tidy_leftovers(home, name, dry_run)
+        _tidy_leftovers(home, name, dry_run, src if mode == "move" else None)
         return 0
 
     scope = Scope.for_home(home, Backup(home))
@@ -408,7 +442,7 @@ def _share_move(scope: Scope, home: Path, name: str, src: Path, dst: Path) -> st
         raise XaError(f"could not move {s_src} to {s_dst} ({_reason(exc)}); backup: {saved}", 1) from exc
     say(f"moved {s_src} to {s_dst}")
     try:
-        create_dir_link(src, dst)
+        create_dir_link(src, dst, root=home)
     except OSError as exc:
         try:
             move_dir(dst, src, exit_code=1)
@@ -457,7 +491,7 @@ def _share_dedupe(scope: Scope, home: Path, name: str, src: Path, dst: Path) -> 
     where, aside = _move_out_of_the_way(scope, home, src, s_dst)
     s_where = home_display(where, home)
     try:
-        create_dir_link(src, dst)
+        create_dir_link(src, dst, root=home)
     except OSError as exc:
         try:
             rename_path(where, src)
@@ -477,19 +511,31 @@ def _share_dedupe(scope: Scope, home: Path, name: str, src: Path, dst: Path) -> 
     return _delete_aside(scope, home, where, src, s_dst)
 
 
-def _leftover_note(home: Path, leftover: Path, name: str) -> tuple[str, str, str]:
-    """leftover_note for a Claude copy of skill name set aside in ~/.claude/skills."""
+def _leftover_note(home: Path, leftover: Path, name: str, coming: Path | None = None) -> tuple[str, str, str]:
+    """leftover_note for a Claude copy of skill name set aside in ~/.claude/skills.
+
+    coming: in a dry run of share, the folder that the move turns into ~/.agents/skills/<name>.
+    """
     shared = home / AGENTS_DIR / name
     return leftover_note(
-        leftover, home_display(leftover, home), shared, home_display(shared, home), f"xa skills link {name}"
+        leftover,
+        home_display(leftover, home),
+        coming or shared,
+        home_display(shared, home),
+        f"xa skills link {name}",
+        home / CLAUDE_DIR,
+        home_display(home / CLAUDE_DIR, home),
     )
 
 
-def _tidy_leftovers(home: Path, name: str, dry_run: bool) -> None:
-    """Delete name's leftovers whose every file is also in ~/.agents/skills (backed up first); warn about the rest."""
+def _tidy_leftovers(home: Path, name: str, dry_run: bool, coming: Path | None = None) -> None:
+    """Delete name's leftovers whose every file is also in ~/.agents/skills (backed up first); warn about the rest.
+
+    coming: see _leftover_note.
+    """
     for leftover in find_leftovers(home / CLAUDE_DIR, name):
         shown, s_shared = home_display(leftover, home), home_display(home / AGENTS_DIR / name, home)
-        message, fix, alone = _leftover_note(home, leftover, name)
+        message, fix, alone = _leftover_note(home, leftover, name, coming)
         if alone:
             say(f"warning: {message} {fix}", f"  {alone}")
         elif dry_run:
@@ -500,9 +546,10 @@ def _tidy_leftovers(home: Path, name: str, dry_run: bool) -> None:
                 remove_set_aside(leftover)
             except (OSError, XaError) as exc:
                 raise XaError(
-                    f"could not delete {shown} ({_reason(exc)}). Check the folder, then delete it yourself:",
+                    f"could not delete {shown} ({_reason(exc)}). "
+                    f"{delete_yourself(home_display(home / CLAUDE_DIR, home))}",
                     1,
-                    details=[os.path.abspath(leftover)],
+                    details=[leftover.name],
                 ) from exc
             say(
                 f"removed {shown}, a copy xa set aside earlier (every file in it is also in {s_shared}; "
@@ -561,7 +608,7 @@ def unshare(home: Path, name: str, dry_run: bool = False) -> int:
         move_dir(real, link_path, exit_code=1)
     except (OSError, XaError) as exc:
         try:
-            create_dir_link(link_path, real)
+            create_dir_link(link_path, real, root=home)
         except OSError as undo:
             run, note, alone = _suggest("xa skills link", name)
             raise XaError(
@@ -602,7 +649,7 @@ def _link(home: Path, name: str, dry_run: bool) -> int:
         raise XaError(f"{s_link} is a real folder; run {run} to merge it.{note}", details=alone)
     if state in ("wrong", "broken"):
         target = home_display(read_link_target(link_path), home)
-        raise XaError(f"{s_link} is a {state} link to {target}; remove it (rmdir) first")
+        raise XaError(f"{s_link} is a {state} link to {target}; remove it ({REMOVE_LINK_COMMAND}) first")
     if state == "file":
         raise XaError(f"{s_link} is a file; move it away first")
     if dry_run:
@@ -612,6 +659,6 @@ def _link(home: Path, name: str, dry_run: bool) -> int:
     if os.path.lexists(parent) and not parent.is_dir():
         raise XaError(f"{home_display(parent, home)} is not a usable folder")
     parent.mkdir(parents=True, exist_ok=True)
-    create_dir_link(link_path, real)
+    create_dir_link(link_path, real, root=home)
     say(f"linked {s_link} -> {s_real}")
     return 0

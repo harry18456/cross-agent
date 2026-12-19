@@ -15,11 +15,13 @@ from pathlib import Path
 from xa import gitignore
 from xa.fsutil import (
     LINK_WORD,
+    REMOVE_LINK_COMMAND,
     Backup,
     Scope,
     TextDoc,
     XaError,
     create_dir_link,
+    delete_yourself,
     ensure_within,
     entry_state,
     find_leftovers,
@@ -29,6 +31,7 @@ from xa.fsutil import (
     is_within,
     leftover_note,
     link_kind,
+    link_target_display,
     move_dir,
     points_to,
     read_link_target,
@@ -47,7 +50,11 @@ from xa.homes import refuse_home_project
 from xa.output import say
 from xa.report import render_diff
 
+PROJECT_ROOT_SHOWN = "the project folder"
 GITIGNORE_LINES = ("/HANDOFF.md", ".claude/skills")
+LINK_ENTRY = ".claude/skills"  # the GITIGNORE_LINES entry that is a link to a folder
+# What `git add -A` would commit when a GITIGNORE_LINES entry is not ignored.
+GITIGNORE_CONTENT = {"/HANDOFF.md": "the handoff notes", ".claude/skills": "the skill copies in it"}
 OLD_HANDOFF_LINE = ".agents/HANDOFF.md"  # before the handoff file moved to the repo root
 SKIP_TEMPLATE_NAMES = {"__pycache__"}
 
@@ -60,17 +67,30 @@ def default_template_dir() -> Traversable:
 # --- .gitignore --------------------------------------------------------------------
 
 
-def gitignore_states(project: Path) -> dict[str, str]:
+def gitignore_states(project: Path, lines: list[str] | None = None) -> dict[str, gitignore.RepoState]:
     """How the repository's .gitignore files treat each GITIGNORE_LINES entry.
 
-    Only those files travel with a clone (see gitignore.repo_state).
+    Only those files travel with a clone (see gitignore.repo_states). lines: the
+    project's .gitignore lines when the caller has read them already.
     """
-    return {entry: gitignore.repo_state(project, entry.removeprefix("/")) for entry in GITIGNORE_LINES}
+    rels = {entry: entry.removeprefix("/") for entry in GITIGNORE_LINES}
+    states = gitignore.repo_states(project, list(rels.values()), [LINK_ENTRY], lines)
+    return {entry: states[rel] for entry, rel in rels.items()}
 
 
 def gitignore_missing(project: Path) -> list[str]:
     """The GITIGNORE_LINES that the repository's .gitignore files do not cover."""
-    return [entry for entry, state in gitignore_states(project).items() if state == gitignore.MISSING]
+    return [entry for entry, state in gitignore_states(project).items() if state.state == gitignore.MISSING]
+
+
+def unignored_text(entry: str, bang: gitignore.BangRule) -> tuple[str, str]:
+    """(what is wrong, how to fix it) for the ! rule that keeps a GITIGNORE_LINES entry in git."""
+    path = entry.removeprefix("/")
+    where = f"line {bang.line} of {bang.file}"
+    return (
+        f"{where} ({bang.pattern}) keeps {path} in git, so `git add -A` would commit {GITIGNORE_CONTENT[entry]}.",
+        f"To ignore it, add the line {bang.entry} after {where}.",
+    )
 
 
 def plan_gitignore(project: Path, missing: list[str] | None = None) -> tuple[bytes | None, bytes] | None:
@@ -105,17 +125,20 @@ def plan_gitignore(project: Path, missing: list[str] | None = None) -> tuple[byt
 
 @dataclass
 class Action:
-    kind: str  # mkdir, rmdir, unlink, move, dedupe, retire, link
+    kind: str  # mkdir, rmdir, unlink, drop-broken, move, dedupe, retire, link
     path: Path
     target: Path | None = None
 
     def describe(self, project: Path, done: bool = False) -> str:
         p = rel_display(self.path, project)
-        t = rel_display(self.target, project) if self.target else ""
+        t = ""
+        if self.target is not None:
+            t = rel_display(self.target, project) if is_within(self.target, project) else self.target.as_posix()
         todo = {
             "mkdir": f"create {p}/",
             "rmdir": f"remove empty folder {p}",
             "unlink": f"remove link {p} (it already points to {t})",
+            "drop-broken": f"remove broken link {p} (it pointed to {t})",
             "move": f"move {p} to {t}",
             "dedupe": f"drop {p} (same content as {t}; it goes to the backup)",
             "retire": f"move {p} (now only duplicates) into the backup",
@@ -125,6 +148,7 @@ class Action:
             "mkdir": f"created {p}/",
             "rmdir": f"removed empty folder {p}",
             "unlink": f"removed link {p} (it already pointed to {t})",
+            "drop-broken": f"removed broken link {p} (it pointed to {t})",
             "move": f"moved {p} to {t}",
             "dedupe": f"checked {p} (same content as {t})",
             "retire": f"moved {p} into the backup",
@@ -148,6 +172,19 @@ def _refuse(message: str, details: list[str] | None = None) -> XaError:
     return XaError(message, 2, details=details)
 
 
+def left_by_a_move(claude: Path) -> Path | None:
+    """Where a broken .claude/skills link points when that ends in .agents/skills, else None.
+
+    Such a link is what xa made before the project was moved or renamed (a
+    junction holds an absolute path), so xa link may replace it.
+    """
+    if not is_link(claude) or os.path.exists(claude):
+        return None
+    target = read_link_target(claude)
+    tail = [os.path.normcase(part) for part in target.parts[-2:]]
+    return target if tail == [os.path.normcase(".agents"), os.path.normcase("skills")] else None
+
+
 def _nearest_existing(path: Path) -> Path:
     while not os.path.lexists(path) and path.parent != path:
         path = path.parent
@@ -169,13 +206,13 @@ def _plan_agents_side(project: Path, agents: Path, claude: Path) -> list[Action]
         ensure_within(agents, project, resolve=True)
         return [Action("mkdir", agents)]
     if is_link(agents) and not os.path.exists(agents):
-        raise _refuse(".agents/skills is a broken link; remove it (rmdir) and run xa link again")
+        raise _refuse(f".agents/skills is a broken link; remove it ({REMOVE_LINK_COMMAND}) and run xa link again")
     if not os.path.isdir(agents):
         raise _refuse(".agents/skills exists but is not a folder")
     if is_link(agents) and os.path.lexists(claude) and is_within(agents, claude, resolve=True):
         raise _refuse(
             ".agents/skills is a link into .claude/skills; xa keeps the real folder in "
-            ".agents/skills. Remove that link (rmdir) first"
+            f".agents/skills. Remove that link ({REMOVE_LINK_COMMAND}) first"
         )
     return []
 
@@ -195,10 +232,15 @@ def plan_link(project: Path, migrate: bool = False) -> LinkPlan:
         state = "ok"  # it points at .agents/skills, which the first step creates
     if state == "ok":
         return LinkPlan(project, actions, "ok" if not actions else "partial")
+    stale = left_by_a_move(claude) if state == "broken" else None
+    if stale is not None:
+        ensure_within(claude.parent, project, resolve=True)  # the link itself goes first
+        return LinkPlan(project, [*actions, Action("drop-broken", claude, stale), Action("link", claude, agents)], "change")
     if state in ("wrong", "broken"):
-        target = rel_display(read_link_target(claude), project)
+        target = link_target_display(claude, project)
         raise _refuse(
-            f".claude/skills is a {state} {link_kind(claude)} to {target}; remove it (rmdir) and run xa link again"
+            f".claude/skills is a {state} {link_kind(claude)} to {target}; remove it ({REMOVE_LINK_COMMAND}) and run "
+            "xa link again"
         )
     if state == "file":
         raise _refuse(".claude/skills is a file; move it away and run xa link again")
@@ -235,7 +277,7 @@ def _plan_migration(project: Path, claude: Path, agents: Path, names: list[str])
             if os.path.exists(src) and os.path.lexists(dst) and points_to(src, dst):
                 unlinks.append(Action("unlink", src, dst))
             else:
-                target = rel_display(read_link_target(src), project)
+                target = link_target_display(src, project)
                 problems.append(f"{shown} is a {link_kind(src)} to {target}; move or delete it by hand")
         elif not src.is_dir():
             problems.append(f"{shown} is a file, not a skill folder; move or delete it")
@@ -314,7 +356,7 @@ class _Migration:
             action.path.mkdir(parents=True, exist_ok=True)
         elif kind == "rmdir":
             os.rmdir(action.path)  # empty real folder only
-        elif kind == "unlink":
+        elif kind in ("unlink", "drop-broken"):
             remove_link(action.path)
         elif kind == "move":
             assert action.target is not None
@@ -347,7 +389,7 @@ class _Migration:
 
     def _link(self, claude: Path, agents: Path) -> None:
         try:
-            create_dir_link(claude, agents)
+            create_dir_link(claude, agents, root=self.plan.project)
         except OSError as exc:
             if self.retired is None:
                 raise
@@ -382,10 +424,17 @@ class _Migration:
         say(f"link: backed up the duplicates to {self._show(saved)} and removed {self._show(aside)}")
 
 
-def leftover_note_for(project: Path, leftover: Path) -> tuple[str, str, str]:
-    """leftover_note for a copy of .claude/skills set aside in the project."""
+def leftover_note_for(project: Path, leftover: Path, moved: dict[str, Path] | None = None) -> tuple[str, str, str]:
+    """leftover_note for a copy of .claude/skills set aside in the project (moved: see leftover_removable)."""
     message, fix, alone = leftover_note(
-        leftover, rel_display(leftover, project), project / ".agents" / "skills", ".agents/skills", "xa link"
+        leftover,
+        rel_display(leftover, project),
+        project / ".agents" / "skills",
+        ".agents/skills",
+        "xa link",
+        project,
+        PROJECT_ROOT_SHOWN,
+        moved,
     )
     return f"{message} `git add -A` may commit it.", fix, alone
 
@@ -396,11 +445,14 @@ def _warn_leftovers(project: Path) -> None:
         say(f"warning: {message} {fix}", *([f"  {alone}"] if alone else []))
 
 
-def _tidy_leftovers(home: Path, project: Path, dry_run: bool) -> None:
-    """Delete the leftovers whose every file is also in .agents/skills (backed up first); warn about the rest."""
+def _tidy_leftovers(home: Path, project: Path, dry_run: bool, moved: dict[str, Path] | None = None) -> None:
+    """Delete the leftovers whose every file is also in .agents/skills (backed up first); warn about the rest.
+
+    moved: in a dry run, the skills the planned migration moves into .agents/skills.
+    """
     for leftover in find_leftovers(project / ".claude", "skills"):
         shown = rel_display(leftover, project)
-        message, fix, alone = leftover_note_for(project, leftover)
+        message, fix, alone = leftover_note_for(project, leftover, moved)
         if alone:
             say(f"warning: {message} {fix}", f"  {alone}")
         elif dry_run:
@@ -411,9 +463,7 @@ def _tidy_leftovers(home: Path, project: Path, dry_run: bool) -> None:
                 remove_set_aside(leftover)
             except (OSError, XaError) as exc:
                 raise XaError(
-                    f"could not delete {shown}: {exc}. Check the folder, then delete it yourself:",
-                    1,
-                    details=[os.path.abspath(leftover)],
+                    f"could not delete {shown}: {exc}. {delete_yourself(PROJECT_ROOT_SHOWN)}", 1, details=[shown]
                 ) from exc
             say(
                 f"link: removed {shown}, a copy xa set aside earlier (every file in it is also in .agents/skills; "
@@ -427,13 +477,15 @@ def _link(home: Path, project: Path, migrate: bool, dry_run: bool) -> None:
     except XaError:
         _warn_leftovers(project)  # report only: a refused link changes nothing
         raise
+    moved: dict[str, Path] = {}
     if plan.status == "ok":
         say("link: OK, .claude/skills -> .agents/skills")
     elif dry_run:
         say(*(f"link: would {action.describe(project)}" for action in plan.actions))
+        moved = {action.target.name: action.path for action in plan.actions if action.kind == "move" and action.target}
     else:
         _Migration(plan, Scope.for_project(project, Backup(home))).run()
-    _tidy_leftovers(home, project, dry_run)
+    _tidy_leftovers(home, project, dry_run, moved)
 
 
 def run_link(home: Path, project: Path, migrate: bool = False, dry_run: bool = False) -> int:
@@ -461,17 +513,14 @@ def _init_gitignore(home: Path, project: Path, scope: Scope, dry_run: bool) -> b
     """Add the missing .gitignore lines. False when that was not possible."""
     try:
         states = gitignore_states(project)
-        change = plan_gitignore(project, [entry for entry, state in states.items() if state == gitignore.MISSING])
+        change = plan_gitignore(project, [entry for entry, state in states.items() if state.state == gitignore.MISSING])
     except XaError as exc:
         say(f".gitignore: not changed: {exc.oneline()}")
         return False
-    say(
-        *(
-            f".gitignore: not adding {entry}; a ! rule in .gitignore keeps it in git, as you chose"
-            for entry, state in states.items()
-            if state == gitignore.UNIGNORED
-        )
-    )
+    for entry, state in states.items():
+        if state.state == gitignore.UNIGNORED and state.bang is not None:
+            problem, fix = unignored_text(entry, state.bang)
+            say(f".gitignore: warning: not adding {entry}: {problem} {fix}")
     if change is None:
         say(".gitignore: OK")
     elif dry_run:

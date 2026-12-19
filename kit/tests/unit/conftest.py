@@ -24,6 +24,8 @@ GIT_ENV = (
 )
 REAL_GIT_CHECK_IGNORE = gitignore.git_check_ignore
 REAL_GIT_DECIDING_RULE = gitignore.git_deciding_rule
+REAL_GIT_REPO_RULES = gitignore.git_repo_rules
+REAL_IS_TRACKED = gitignore.is_tracked
 
 
 @pytest.fixture(autouse=True)
@@ -46,6 +48,8 @@ def isolated_home(tmp_path, monkeypatch) -> Path:
     # itself use the `git` fixture.
     monkeypatch.setattr(gitignore, "git_check_ignore", lambda project, rel: None)
     monkeypatch.setattr(gitignore, "git_deciding_rule", lambda project, rel: (False, None))
+    monkeypatch.setattr(gitignore, "git_repo_rules", lambda project, rels, folders: None)
+    monkeypatch.setattr(gitignore, "is_tracked", lambda project, rel: False)
     return home
 
 
@@ -94,12 +98,14 @@ def run_xa(capsys):
 
 @pytest.fixture
 def git(monkeypatch) -> str:
-    """Let xa ask the real git (git check-ignore). Skips when git is not on PATH."""
+    """Let xa ask the real git (check-ignore, ls-files). Skips when git is not on PATH."""
     path = gitignore.find_git()
     if path is None:
         pytest.skip("git is not on PATH")
     monkeypatch.setattr(gitignore, "git_check_ignore", REAL_GIT_CHECK_IGNORE)
     monkeypatch.setattr(gitignore, "git_deciding_rule", REAL_GIT_DECIDING_RULE)
+    monkeypatch.setattr(gitignore, "git_repo_rules", REAL_GIT_REPO_RULES)
+    monkeypatch.setattr(gitignore, "is_tracked", REAL_IS_TRACKED)
     return path
 
 

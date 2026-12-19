@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import json
+import os
 
 import pytest
 
-from xa import blocks
+from xa import blocks, report
 from xa.report import Finding, format_findings, has_errors, render_diff, summarize
 
 # --- findings ---------------------------------------------------------------------
@@ -128,3 +129,24 @@ def test_a_finding_path_gets_its_own_line():
     assert format_findings([f]) == ["warning x-code: Something.", "        fix: Delete it yourself:", "             C:/a b/$(x)"]
     assert f.to_dict()["path"] == "C:/a b/$(x)"
     assert "path" not in Finding("info", "y", "m").to_dict()
+
+
+# --- batch 4, L7: names in another case ---------------------------------------------------------
+
+
+def test_spelling_findings_name_the_twin_when_both_spellings_exist(tmp_path, monkeypatch):
+    # Only a case-sensitive file system (Linux) holds both; Windows and macOS keep one.
+    real_listdir = os.listdir
+
+    def listdir(path):
+        return ["AGENTS.md", "agents.md"] if path == tmp_path else real_listdir(path)
+
+    monkeypatch.setattr(report.os, "listdir", listdir)
+    found = report.spelling_findings("agents-md-case", tmp_path, "", "AGENTS.md", "the tools do not read it")
+    assert [f.code for f in found] == ["agents-md-case"]
+    assert "agents.md and AGENTS.md differ only in case" in found[0].message
+    assert found[0].fix == "Merge agents.md into AGENTS.md and delete it."
+
+
+def test_spelling_findings_ignore_a_folder_that_cannot_be_listed(tmp_path):
+    assert report.spelling_findings("skill-md-case", tmp_path / "missing", "x", "SKILL.md", "y") == []

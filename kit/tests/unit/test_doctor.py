@@ -15,6 +15,7 @@ from .helpers import (
     make_broken_link,
     make_link,
     make_skill,
+    treat_as_share,
     tree_snapshot,
     write,
 )
@@ -679,13 +680,69 @@ def test_inline_import_with_tilde_starts_at_home(home, project, run_xa):
 
 
 
-def test_doctor_reports_a_bang_rule_as_info(home, git_repo, run_xa):
-    # Round 4, item 2: an explicit ! rule is the user's choice; doctor reports it without asking to undo it.
-    project = good_project(git_repo)
+@pytest.mark.parametrize("with_git", [True, False])
+def test_doctor_warns_about_an_explicit_bang_rule(home, project, run_xa, request, with_git):
+    # Batch 4, item A: where the rule is, what git add -A would commit, and the line that undoes it.
+    if with_git:
+        request.getfixturevalue("git_repo")
+    good_project(project)
     write(project / ".gitignore", ".claude/skills\nHANDOFF.md\n!HANDOFF.md\n")
     _, findings = run(run_xa, project, "--no-global")
     assert "gitignore-missing-entry" not in codes(findings)
-    assert level_of(findings, "gitignore-entry-unignored") == "info"
+    finding = next(f for f in findings if f["code"] == "gitignore-entry-unignored")
+    assert finding["level"] == "warning"
+    assert finding["message"] == (
+        "Line 3 of .gitignore (!HANDOFF.md) keeps HANDOFF.md in git, so `git add -A` would commit the handoff notes."
+    )
+    assert finding["fix"] == "To ignore it, add the line /HANDOFF.md after line 3 of .gitignore."
+
+
+@pytest.mark.parametrize(
+    ("text", "hints"),
+    [("*\n!*/\n!*.md\n!.gitignore\n", ["(!*.md)", "(!*/)"]), (".*\n!.claude/\n!.gitignore\n", ["", ""])],
+)
+def test_doctor_reports_broad_bang_rules_as_missing_lines(home, git_repo, run_xa, text, hints):
+    project = good_project(git_repo)
+    write(project / ".gitignore", text)
+    _, findings = run(run_xa, project, "--no-global")
+    assert "gitignore-entry-unignored" not in codes(findings)
+    missing = [f for f in findings if f["code"] == "gitignore-missing-entry"]
+    assert [f["level"] for f in missing] == ["warning", "warning"]
+    assert all("at the end of .gitignore" in f["fix"] for f in missing)
+    assert all(hint in f["message"] for hint, f in zip(hints, missing, strict=True))
+
+
+def test_doctor_agrees_with_init_whether_or_not_the_link_exists(home, git_repo, run_xa):
+    # Batch 4, item B: with the junction in place git reports the rule ending in /; the answer stays the same.
+    project = good_project(git_repo)
+    write(project / ".gitignore", "/HANDOFF.md\n.claude/*\n!.claude/settings.json\n.claude/skills/\n")
+    _, findings = run(run_xa, project, "--no-global")
+    assert not [f for f in findings if f["code"].startswith("gitignore")]
+
+
+@pytest.mark.parametrize(
+    ("rel", "entry", "command"),
+    [
+        ("HANDOFF.md", "/HANDOFF.md", "git rm --cached HANDOFF.md"),
+        (".claude/skills", ".claude/skills", "git rm -r --cached .claude/skills"),
+    ],
+)
+def test_doctor_lists_the_line_and_git_rm_for_a_tracked_path_without_a_rule(
+    home, git, git_repo, run_xa, rel, entry, command
+):
+    # Batch 4, item C: one finding tells both steps, so the user does not come back for the second.
+    project = good_project(git_repo)
+    write(project / "HANDOFF.md", "---\nstatus: done\n---\n")
+    write(project / ".gitignore", "")
+    subprocess.run([git, "-C", str(project), "add", "-f", "--", rel], check=True, capture_output=True)
+    _, findings = run(run_xa, project, "--no-global")
+    assert "gitignore-entry-tracked" not in codes(findings)
+    missing = [f for f in findings if f["code"] == "gitignore-missing-entry"]
+    assert len(missing) == 2
+    mine = next(f for f in missing if f"ignore {rel}," in f["message"])
+    other = next(f for f in missing if f is not mine)
+    assert f"add the line {entry}" in mine["fix"] and command in mine["fix"] and "stay" in mine["fix"]
+    assert "git rm" not in other["fix"]
 
 
 @pytest.mark.parametrize("mention", ["@docs", "@docs/", "@~/guides"])
@@ -778,6 +835,97 @@ def test_doctor_never_opens_a_network_path_from_agents_md(home, project, run_xa,
     hits = [f for f in findings if f["code"] == "agents-md-network-path"]
     assert len(hits) == 1 and hits[0]["level"] == "warning"
     assert "did not check" in hits[0]["message"] and "line 2" in hits[0]["message"]
+
+
+def test_doctor_in_a_project_on_a_share_still_checks_relative_mentions(home, project, run_xa, monkeypatch):
+    # Batch 4, item D: a project on \\wsl.localhost\... is not a network mention; only the text after @ counts.
+    good_project(project)
+    write(project / "docs" / "style.md", "style\n")
+    write(home / "guide.md", "guide\n")
+    write(project / "AGENTS.md", "# R\nSee @docs/style.md and @~/guide.md.\n")
+    treat_as_share(monkeypatch, project, home)
+    _, findings = run(run_xa, project, "--no-global")
+    assert "agents-md-network-path" not in codes(findings)
+    imports = [f["message"] for f in findings if f["code"] == "agents-md-imports"]
+    assert len(imports) == 2 and "@docs/style.md" in imports[0] and "@~/guide.md" in imports[1]
+
+
+def test_doctor_with_home_on_a_share_still_checks_sync(home, project, run_xa, monkeypatch):
+    good_project(project)
+    write(home / ".agents" / "instructions" / "shared.md", "shared\n")
+    assert run_xa("sync")[0] == 0
+    treat_as_share(monkeypatch, home)
+    _, findings = run(run_xa, project)
+    assert "sync-source-network" not in codes(findings)
+    assert not [f for f in findings if f["code"].startswith("sync")]
+
+
+def test_doctor_calls_a_target_without_an_xa_block_unsynced(home, project, run_xa):
+    # Batch 4, item I: the user's own ~/.codex/AGENTS.md, and only `xa sync --only claude` ran.
+    good_project(project)
+    write(home / ".agents" / "instructions" / "shared.md", "shared\n")
+    write(home / ".codex" / "AGENTS.md", "# my own Codex rules\n")
+    assert run_xa("sync", "--only", "claude")[0] == 0
+    _, findings = run(run_xa, project)
+    assert "sync-out-of-date" not in codes(findings)
+    unsynced = next(f for f in findings if f["code"] == "sync-target-unsynced")
+    assert unsynced["level"] == "info" and "~/.codex/AGENTS.md" in unsynced["message"]
+    assert "xa sync --only codex" in unsynced["fix"]
+    # A stale target elsewhere: the suggested command leaves the unsynced file alone.
+    write(home / ".agents" / "instructions" / "shared.md", "changed\n")
+    _, findings = run(run_xa, project)
+    stale = next(f for f in findings if f["code"] == "sync-out-of-date")
+    assert "xa sync --only claude" in stale["fix"] and "codex" not in stale["fix"]
+    assert level_of(findings, "sync-target-unsynced") == "info"
+
+
+def test_doctor_says_xa_link_replaces_a_link_left_by_a_moved_project(home, project, tmp_path, run_xa):
+    # Batch 4, L8.
+    good_project(project)
+    fsutil.remove_link(project / ".claude" / "skills")
+    make_broken_link(project / ".claude" / "skills", tmp_path / "old" / "proj" / ".agents" / "skills")
+    _, findings = run(run_xa, project, "--no-global")
+    broken = next(f for f in findings if f["code"] == "claude-skills-link-broken")
+    assert broken["fix"] == "Run `xa link`: it replaces the link."
+
+
+def test_doctor_warns_about_agents_md_spelled_in_another_case(home, project, run_xa):
+    # Batch 4, L7: Windows and macOS open agents.md for AGENTS.md; Linux does not.
+    good_project(project)
+    (project / "AGENTS.md").rename(project / "Agents.md")
+    _, findings = run(run_xa, project, "--no-global")
+    case = next(f for f in findings if f["code"] == "agents-md-case")
+    assert case["level"] == "warning"
+    assert "Agents.md" in case["message"] and "Linux" in case["message"]
+    assert case["fix"] == "Rename it to AGENTS.md."
+
+
+def test_doctor_warns_about_skill_md_spelled_in_another_case(home, project, run_xa):
+    good_project(project)
+    skill = project / ".agents" / "skills" / "demo"
+    (skill / "SKILL.md").rename(skill / "skill.md")
+    _, findings = run(run_xa, project, "--no-global")
+    case = next(f for f in findings if f["code"] == "skill-md-case")
+    assert case["level"] == "warning"
+    assert ".agents/skills/demo/skill.md" in case["message"] and "Linux" in case["message"]
+    assert case["fix"] == "Rename it to SKILL.md."
+
+
+def test_doctor_says_nothing_about_case_when_names_are_right(home, project, run_xa):
+    good_project(project)
+    _, findings = run(run_xa, project, "--no-global")
+    assert not [code for code in codes(findings) if code.endswith("-case")]
+
+
+def test_doctor_reports_a_deeply_nested_codex_config_and_goes_on(home, project, run_xa):
+    # Batch 4, item H: 3000 levels of tables used to end doctor in a traceback, hiding every finding.
+    good_project(project)
+    write(project / ".mcp.json", json.dumps({"mcpServers": {"s": {"command": "s-mcp"}}}))
+    write(project / ".codex" / "config.toml", "[mcp_servers.s.tools" + ".a" * 3000 + "]\nx = 1\n")
+    write(project / "AGENTS.md", "# R\n" + "line\n" * 100)
+    _, findings = run(run_xa, project, "--no-global")
+    assert any("nested too deeply" in f["message"] for f in findings)
+    assert "agents-md-too-long" in codes(findings)
 
 
 def test_doctor_never_opens_a_network_source_named_in_a_target(home, project, run_xa, monkeypatch):

@@ -168,3 +168,13 @@ def test_keyboard_interrupt_exits_130(monkeypatch, run_xa):
         pytest.fail("KeyboardInterrupt escaped from xa")
     assert code == 130
     assert "interrupted" in err
+
+
+def test_a_recursion_error_ends_in_a_message_not_a_traceback(home, run_xa, monkeypatch):
+    # Batch 4, item H: the last guard for anything nested more deeply than xa can follow.
+    def too_deep(*args, **kwargs):
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(cli, "_dispatch", too_deep)
+    code, _, err = run_xa("doctor", "--no-global")
+    assert code == 1 and "nested too deeply" in err

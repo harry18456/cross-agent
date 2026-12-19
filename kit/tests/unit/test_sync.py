@@ -15,6 +15,7 @@ from .helpers import (
     guard_network,
     make_link,
     symlinks_supported,
+    treat_as_share,
     tree_snapshot,
     write,
 )
@@ -715,3 +716,19 @@ def test_sync_refuses_a_network_path_without_opening_it(home, run_xa, monkeypatc
     code, _, err = run_xa("sync")
     assert seen == []
     assert code == 2 and "network location" in err
+
+
+def test_sync_with_home_on_a_share_accepts_relative_mentions(home, run_xa, monkeypatch):
+    # Batch 4, item D: --home on \\wsl.localhost\... does not make @docs/style.md a network location.
+    write(home / ".agents" / "instructions" / "shared.md", "Style: see @docs/style.md and @~/notes.md.\n")
+    treat_as_share(monkeypatch, home)
+    code, _, err = run_xa("sync")
+    assert code == 0, err
+
+
+def test_sync_still_reports_a_relative_mention_that_exists_with_home_on_a_share(home, run_xa, monkeypatch):
+    write(home / ".agents" / "instructions" / "shared.md", "Style: see @style.md.\n")
+    write(home / ".claude" / "rules" / "style.md", "s\n")
+    treat_as_share(monkeypatch, home)
+    code, _, err = run_xa("sync")
+    assert code == 2 and "@style.md (~/.claude/rules/style.md exists" in err and "network" not in err

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import difflib
+import os
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 from xa.fsutil import decode_for_display, split_lines
 
@@ -28,6 +30,34 @@ class Finding:
         if self.path:
             out["path"] = self.path
         return out
+
+
+def spelling_findings(code: str, folder: Path, shown: str, wanted: str, effect: str) -> list[Finding]:
+    """Warnings for files in folder named like wanted in another case (agents.md for AGENTS.md).
+
+    Windows and macOS ignore case when they open a file; Linux does not. The
+    names come from os.listdir, which gives the real spelling on every system.
+    shown: the folder as shown ("" for the project root). effect: what goes
+    wrong on Linux.
+    """
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return []
+    prefix = f"{shown}/" if shown else ""
+    out = []
+    for name in sorted(n for n in names if n != wanted and n.casefold() == wanted.casefold()):
+        if wanted in names:
+            message = (
+                f"{prefix}{name} and {prefix}{wanted} differ only in case: Linux keeps both, but Windows and macOS "
+                "keep only one of them."
+            )
+            fix = f"Merge {name} into {wanted} and delete it."
+        else:
+            message = f"{prefix}{name} is not spelled {wanted}: Windows and macOS read it anyway, but on Linux {effect}."
+            fix = f"Rename it to {wanted}."
+        out.append(Finding("warning", code, message, fix))
+    return out
 
 
 def has_errors(findings: list[Finding]) -> bool:

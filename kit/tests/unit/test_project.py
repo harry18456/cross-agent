@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import codecs
 import errno
+import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -17,6 +19,7 @@ from .helpers import (
     make_link,
     make_skill,
     skill_text,
+    symlinks_supported,
     tree_snapshot,
     write,
 )
@@ -361,11 +364,11 @@ def test_backup_paths_are_shown_with_tilde(home, project, templates, capsys):
 def test_messages_use_past_tense_after_changes(home, project, templates, capsys):
     project_mod.run_init(home, project, dry_run=True, template_dir=templates)
     dry = capsys.readouterr().out
-    assert "link: would create junction .claude/skills -> .agents/skills" in dry
+    assert f"link: would create {fsutil.LINK_WORD} .claude/skills -> .agents/skills" in dry
     assert "file(s) to create" in dry
     project_mod.run_init(home, project, template_dir=templates)
     done = capsys.readouterr().out
-    assert "link: created junction .claude/skills -> .agents/skills" in done
+    assert f"link: created {fsutil.LINK_WORD} .claude/skills -> .agents/skills" in done
     assert "file(s) created" in done
 
 
@@ -480,7 +483,7 @@ def test_migrate_moves_duplicates_back_when_the_link_fails(home, project, run_xa
     make_skill(claude(project), "dup")
     make_skill(agents(project), "dup")
 
-    def fail(link, target):
+    def fail(link, target, root=None):
         raise OSError("no junctions today")
 
     monkeypatch.setattr(project_mod, "create_dir_link", fail)
@@ -584,7 +587,7 @@ def test_migrate_move_back_failure_says_how_to_recover(home, project, run_xa, mo
     make_skill(claude(project), "dup")
     make_skill(agents(project), "dup")
 
-    def no_link(link, target):
+    def no_link(link, target, root=None):
         raise OSError("no junctions today")
 
     def locked(src, dst):
@@ -606,9 +609,104 @@ def test_link_warns_about_leftover_copies(home, project, run_xa):
     lines = out.splitlines()
     index = next(i for i, line in enumerate(lines) if line.startswith("warning:"))
     assert ".claude/.skills.xa-old-1a2b3c4d" in lines[index] and "git add -A" in lines[index]
-    assert lines[index + 1] == f"  {leftover}"
+    assert "relative to the project folder" in lines[index]
+    assert lines[index + 1] == "  .claude/.skills.xa-old-1a2b3c4d"
     assert "rm -rf" not in out and "rmdir" not in out
     assert leftover.is_dir()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="xa makes junctions on Windows")
+def test_project_link_is_a_relative_symlink_that_survives_a_rename(home, tmp_path, run_xa):
+    # Batch 4, L5: a real symlink, so only where xa makes symlinks.
+    if not symlinks_supported(tmp_path):
+        pytest.skip("this system cannot create symlinks")
+    project = tmp_path / "work" / "proj"
+    project.mkdir(parents=True)
+    assert run_xa("link", project)[0] == 0
+    assert os.readlink(claude(project)) == os.path.join("..", ".agents", "skills")
+    renamed = project.rename(tmp_path / "work" / "renamed")
+    code, out, _ = run_xa("link", renamed)
+    assert code == 0 and "link: OK" in out
+
+
+def test_link_accepts_an_absolute_symlink_that_is_right(home, project, tmp_path, monkeypatch, run_xa):
+    if not symlinks_supported(tmp_path):
+        pytest.skip("this system cannot create symlinks")
+    agents(project).mkdir(parents=True)
+    claude(project).parent.mkdir(parents=True)
+    os.symlink(os.path.abspath(agents(project)), claude(project), target_is_directory=True)
+    before = os.readlink(claude(project))
+    code, out, _ = run_xa("link", project)
+    assert code == 0 and "link: OK" in out and os.readlink(claude(project)) == before
+
+
+@pytest.mark.parametrize("command", ["link", "init"])
+def test_a_broken_link_left_by_a_moved_project_is_replaced(home, project, tmp_path, run_xa, command):
+    # Batch 4, L8: the project moved, so its .claude/skills points at the old .agents/skills.
+    old = tmp_path / "old" / "proj" / ".agents" / "skills"
+    make_broken_link(claude(project), old)
+    shown = fsutil.read_link_target(claude(project)).as_posix()
+    before = tree_snapshot(project)
+    code, out, _ = run_xa(command, project, "--dry-run")
+    assert code == 0 and f"would remove broken link .claude/skills (it pointed to {shown})" in out
+    assert tree_snapshot(project) == before
+    code, out, _ = run_xa(command, project)
+    assert code == 0
+    assert f"removed broken link .claude/skills (it pointed to {shown})" in out
+    assert fsutil.points_to(claude(project), agents(project))
+    code, out, _ = run_xa("link", project)
+    assert code == 0 and "link: OK" in out
+
+
+@pytest.mark.parametrize("gone", ["gone", "old/agents/skills", "old/.agents/other", "old/.agents/skills/demo"])
+def test_other_broken_links_are_still_refused(home, project, tmp_path, run_xa, gone):
+    make_broken_link(claude(project), tmp_path / gone)
+    before = tree_snapshot(project)
+    code, _, err = run_xa("link", project)
+    assert code == 2 and "broken" in err
+    assert tree_snapshot(project) == before
+
+
+def test_link_names_the_command_that_removes_a_link_here(home, project, tmp_path, run_xa):
+    # Batch 4, L3.
+    make_broken_link(claude(project), tmp_path / "gone")
+    code, _, err = run_xa("link", project)
+    assert code == 2 and f"remove it ({fsutil.REMOVE_LINK_COMMAND})" in err
+
+
+def test_link_and_doctor_show_a_wrong_link_target_the_same_way(home, project, tmp_path, run_xa):
+    # Batch 4, L3: both show where the link points as read_link_target reads it.
+    (tmp_path / "elsewhere").mkdir()
+    make_link(claude(project), tmp_path / "elsewhere")
+    expected = fsutil.link_target_display(claude(project), project)
+    assert expected == fsutil.read_link_target(claude(project)).as_posix()  # outside the project: absolute
+    _, _, err = run_xa("link", project)
+    assert f"to {expected};" in err
+    _, out, _ = run_xa("doctor", project, "--no-global", "--json")
+    finding = next(f for f in json.loads(out) if f["code"] == "claude-skills-link-wrong")
+    assert f"to {expected}," in finding["message"]
+    assert f"({fsutil.REMOVE_LINK_COMMAND} .claude/skills)" in finding["fix"]
+
+
+def test_link_never_prints_a_project_path_with_shell_syntax(home, tmp_path, run_xa):
+    # Batch 4, item G: the path of a leftover xa keeps is shown relative to the project folder.
+    project = tmp_path / "work" / "proj$(touch pwned)"
+    make_skill(project / ".claude" / ".skills.xa-old-1a2b3c4d", "dup")
+    code, out, err = run_xa("link", project)
+    assert code == 0 and "  .claude/.skills.xa-old-1a2b3c4d" in out.splitlines()
+    assert "$(" not in out + err
+
+
+def test_migrate_dry_run_says_what_the_run_does_with_a_leftover(home, project, run_xa):
+    # Batch 4, item G: the move brings the leftover's files into .agents/skills, so the run deletes it.
+    make_skill(claude(project), "dup", extra={"ref.md": "r"})
+    leftover = make_skill(project / ".claude" / ".skills.xa-old-1a2b3c4d", "dup", extra={"ref.md": "r"}).parent
+    code, out, _ = run_xa("link", project, "--migrate", "--dry-run")
+    assert code == 0 and "would remove .claude/.skills.xa-old-1a2b3c4d" in out
+    assert "does not delete it" not in out and leftover.is_dir()
+    code, out, _ = run_xa("link", project, "--migrate")
+    assert code == 0 and "removed .claude/.skills.xa-old-1a2b3c4d" in out
+    assert not os.path.lexists(leftover)
 
 
 def test_migrate_cleanup_deletes_skill_md_first(home, project, run_xa, monkeypatch):
@@ -670,19 +768,84 @@ def test_init_adds_lines_that_only_personal_rules_cover(home, git_repo, template
     assert (git_repo / ".gitignore").read_text(encoding="utf-8") == "/HANDOFF.md\n.claude/skills\n"
 
 
-def test_init_keeps_a_bang_rule_in_gitignore(home, git_repo, templates, capsys):
-    write(git_repo / ".gitignore", "!HANDOFF.md\n")
+# Batch 4, item A: only an explicit ! rule keeps a path in git; xa warns about it and leaves it.
+EXPLICIT_BANGS = "/HANDOFF.md\n!HANDOFF.md\n.claude/skills\n!.claude/skills/\n"
+ALLOWLIST = "*\n!*/\n!*.md\n!.gitignore\n"
+
+
+def _assert_bang_warnings(out: str) -> None:
+    assert "as you chose" not in out
+    assert (
+        ".gitignore: warning: not adding /HANDOFF.md: line 2 of .gitignore (!HANDOFF.md) keeps HANDOFF.md in git, "
+        "so `git add -A` would commit the handoff notes. To ignore it, add the line /HANDOFF.md after line 2 of "
+        ".gitignore."
+    ) in out
+    assert (
+        ".gitignore: warning: not adding .claude/skills: line 4 of .gitignore (!.claude/skills/) keeps .claude/skills "
+        "in git, so `git add -A` would commit the skill copies in it. To ignore it, add the line .claude/skills after "
+        "line 4 of .gitignore."
+    ) in out
+
+
+def test_init_warns_about_an_explicit_bang_rule_and_keeps_it(home, git_repo, templates, capsys):
+    write(git_repo / ".gitignore", EXPLICIT_BANGS)
     project_mod.run_init(home, git_repo, template_dir=templates)
-    assert (git_repo / ".gitignore").read_text(encoding="utf-8") == "!HANDOFF.md\n.claude/skills\n"
-    out = capsys.readouterr().out
-    assert "not adding /HANDOFF.md" in out and "! rule" in out
+    assert (git_repo / ".gitignore").read_text(encoding="utf-8") == EXPLICIT_BANGS
+    _assert_bang_warnings(capsys.readouterr().out)
 
 
-def test_init_keeps_a_bang_rule_without_git(home, project, templates, capsys):
-    write(project / ".gitignore", "!/HANDOFF.md\n.claude/\n")
+def test_init_warns_about_an_explicit_bang_rule_without_git(home, project, templates, capsys):
+    write(project / ".gitignore", EXPLICIT_BANGS)
     project_mod.run_init(home, project, template_dir=templates)
-    assert (project / ".gitignore").read_text(encoding="utf-8") == "!/HANDOFF.md\n.claude/\n"
-    assert "not adding /HANDOFF.md" in capsys.readouterr().out
+    assert (project / ".gitignore").read_text(encoding="utf-8") == EXPLICIT_BANGS
+    _assert_bang_warnings(capsys.readouterr().out)
+
+
+def _git_would_add(git, repo) -> str:
+    return subprocess.run(
+        [git, "-C", str(repo), "add", "-A", "--dry-run"], capture_output=True, text=True, check=True
+    ).stdout
+
+
+@pytest.mark.parametrize("text", [ALLOWLIST, ".*\n!.claude/\n!.gitignore\n"])
+def test_init_appends_after_broad_bang_rules_so_git_ignores_both(home, git, git_repo, templates, text, capsys):
+    write(git_repo / ".gitignore", text)
+    write(git_repo / "HANDOFF.md", "---\nstatus: open\n---\n")
+    project_mod.run_init(home, git_repo, template_dir=templates)
+    expected = text + "/HANDOFF.md\n.claude/skills\n"
+    assert (git_repo / ".gitignore").read_text(encoding="utf-8") == expected
+    added = _git_would_add(git, git_repo)
+    assert "HANDOFF.md" not in added and ".claude/skills" not in added
+    assert "AGENTS.md" in added  # control: git still adds the rest
+    capsys.readouterr()
+    project_mod.run_init(home, git_repo, template_dir=templates)
+    assert (git_repo / ".gitignore").read_text(encoding="utf-8") == expected
+    assert ".gitignore: OK" in capsys.readouterr().out
+
+
+# Batch 4, item B: git reports another rule once the junction exists; init decides once, before it does.
+B_TEXT = "/HANDOFF.md\n.claude/*\n!.claude/settings.json\n.claude/skills/\n"
+
+
+def test_init_decides_gitignore_once_whether_or_not_the_link_exists(home, git, git_repo, templates, capsys):
+    write(git_repo / ".gitignore", B_TEXT)
+    project_mod.run_init(home, git_repo, dry_run=True, template_dir=templates)
+    assert ".gitignore: OK" in capsys.readouterr().out
+    for _ in range(2):
+        project_mod.run_init(home, git_repo, template_dir=templates)
+        assert (git_repo / ".gitignore").read_text(encoding="utf-8") == B_TEXT
+        assert ".gitignore: OK" in capsys.readouterr().out
+    assert fsutil.points_to(claude(git_repo), agents(git_repo))
+    assert ".claude/skills" not in _git_would_add(git, git_repo)  # git agrees: the link is ignored
+
+
+def test_init_dry_run_predicts_the_lines_it_adds(home, git, git_repo, templates, capsys):
+    write(git_repo / ".gitignore", ALLOWLIST)
+    project_mod.run_init(home, git_repo, dry_run=True, template_dir=templates)
+    dry = capsys.readouterr().out
+    assert "+/HANDOFF.md" in dry and "+.claude/skills" in dry
+    project_mod.run_init(home, git_repo, template_dir=templates)
+    assert (git_repo / ".gitignore").read_text(encoding="utf-8") == ALLOWLIST + "/HANDOFF.md\n.claude/skills\n"
 
 
 
@@ -759,5 +922,6 @@ def test_link_reports_a_leftover_it_cannot_delete(home, project, run_xa, monkeyp
     monkeypatch.setattr(project_mod, "remove_set_aside", locked)
     code, _, err = run_xa("link", project)
     assert code == 1
-    assert "locked by an editor" in err and "Check the folder, then delete it yourself:" in err
-    assert f"  {leftover}" in err.splitlines()
+    assert "locked by an editor" in err
+    assert "Check the folder, then delete it yourself. Its path, relative to the project folder:" in err
+    assert f"  {leftover.relative_to(project).as_posix()}" in err.splitlines()

@@ -22,7 +22,6 @@ from xa.fsutil import (
     XaError,
     expand_home,
     home_display,
-    is_network_path,
     is_within,
     normalize_newlines,
     same_path,
@@ -34,6 +33,7 @@ from xa.markdown import (
     find_references,
     import_path,
     inline_references,
+    network_reference,
     starts_with_frontmatter,
 )
 from xa.output import say
@@ -140,7 +140,7 @@ def load_source(path: Path, home: Path) -> str:
     base = home / CLAUDE_TARGET.parent
     for number, target in inline_references(text):
         found = import_path(target, base, home)
-        if is_network_path(target) or is_network_path(found):  # never open it: see is_network_path
+        if network_reference(target, home):  # never open it: see is_network_path
             imports.append(
                 (number, f"@{target} (a network location: xa does not open it, and Claude Code would try to import it)")
             )

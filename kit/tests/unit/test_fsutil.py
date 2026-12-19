@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import errno
+import inspect
 import os
 import stat
+import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -21,6 +23,29 @@ def _target(tmp_path: Path, name: str = "target") -> Path:
     target = tmp_path / name
     write(target / "f.txt", "hi")
     return target
+
+
+# --- network paths (batch 4, item D) --------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        r"\??\UNC\host\share\x.md",
+        "/??/UNC/host/share/x.md",
+        r"\??\GLOBALROOT\Device\Mup\host\share\x.md",
+        "/??/GLOBALROOT/Device/Mup/host/share/x.md",
+        "\\??/unc\\host/share",
+        r"\??\Global\UNC\host\share",
+    ],
+)
+def test_is_network_path_knows_the_nt_forms(path):
+    assert fsutil.is_network_path(path)
+
+
+@pytest.mark.parametrize("path", [r"\??\C:\x.md", "/??/c:/x.md", r"\??\D:", r"C:\x.md", "docs/x.md", "~/x.md", r"\x.md"])
+def test_is_network_path_keeps_local_paths_local(path):
+    assert not fsutil.is_network_path(path)
 
 
 # --- links -------------------------------------------------------------------
@@ -57,6 +82,27 @@ def test_create_dir_link_makes_a_junction_on_windows(tmp_path):
     assert not os.path.islink(link)
     assert fsutil.link_kind(link) == "junction"
     assert fsutil.link_kind(target) is None
+
+
+def test_isjunction_by_reparse_tag_runs_on_every_platform(tmp_path):
+    # Batch 4, L1: Python 3.11 uses it on every system; Windows-only names must not break it.
+    folder = tmp_path / "d"
+    folder.mkdir()
+    file = write(tmp_path / "f.txt", "x")
+    for path in (folder, file, tmp_path / "missing"):
+        assert fsutil._isjunction_by_reparse_tag(path) is False
+
+
+def test_isjunction_by_reparse_tag_without_the_windows_constant(tmp_path, monkeypatch):
+    monkeypatch.delattr(fsutil.stat, "IO_REPARSE_TAG_MOUNT_POINT", raising=False)
+    assert fsutil._isjunction_by_reparse_tag(tmp_path) is False
+    monkeypatch.setattr(fsutil.sys, "platform", "linux")
+    assert fsutil._isjunction_by_reparse_tag(tmp_path) is False
+
+
+def test_the_command_that_removes_a_link_fits_the_platform():
+    # Batch 4, L3: rmdir cannot remove a symlink on Linux and macOS.
+    assert fsutil.REMOVE_LINK_COMMAND == ("rmdir" if sys.platform == "win32" else "unlink")
 
 
 @windows_only
@@ -992,18 +1038,46 @@ def test_leftover_note_lets_xa_delete_a_copy_of_shared_files(tmp_path):
     shared = make_skill(tmp_path / "agents", "dup", extra={"ref.md": "r"}).parent
     path = tmp_path / ".skills.xa-old-1a2b3c4d"
     make_skill(path, "dup", extra={"ref.md": "r"})
-    message, fix, alone = fsutil.leftover_note(path, ".claude/.skills.xa-old-1a2b3c4d", shared, ".agents/skills", "xa link")
+    message, fix, alone = fsutil.leftover_note(
+        path, ".claude/.skills.xa-old-1a2b3c4d", shared, ".agents/skills", "xa link", tmp_path, "the project folder"
+    )
     assert ".claude/.skills.xa-old-1a2b3c4d" in message and ".agents/skills" in message
     assert fix == "Run `xa link`: it deletes the folder." and alone == ""
 
 
 def test_leftover_note_never_prints_a_delete_command(tmp_path):
     # Round 4 addendum 2, S1: a folder name could carry shell syntax; show the path on its own.
-    path = make_skill(tmp_path, ".skills.xa-old-1a2b3c4d").parent
-    message, fix, alone = fsutil.leftover_note(path, "x", tmp_path / "agents", ".agents/skills", "xa link")
+    path = make_skill(tmp_path / ".skills.xa-old-1a2b3c4d", "dup").parent
+    message, fix, alone = fsutil.leftover_note(
+        path, "x", tmp_path / "agents", ".agents/skills", "xa link", tmp_path, "the project folder"
+    )
     assert "does not delete it" in message
-    assert fix == "Check the folder, then delete it yourself:" and alone == str(path)
+    assert fix == "Check the folder, then delete it yourself. Its path, relative to the project folder:"
+    assert alone == ".skills.xa-old-1a2b3c4d"
     assert _no_delete_command(message + fix)
+
+
+def test_leftover_note_never_shows_the_absolute_path(tmp_path):
+    # Batch 4, item G: the project folder's own name can carry shell syntax.
+    root = tmp_path / "proj$(touch pwned)"
+    path = make_skill(root / ".claude" / ".skills.xa-old-1a2b3c4d", "dup").parent
+    message, fix, alone = fsutil.leftover_note(
+        path, ".claude/.skills.xa-old-1a2b3c4d", root / "agents", ".agents/skills", "xa link", root, "the project folder"
+    )
+    assert alone == ".claude/.skills.xa-old-1a2b3c4d"
+    assert "$(" not in message + fix + alone
+
+
+def test_leftover_removable_counts_the_skills_a_move_brings(tmp_path):
+    # Batch 4, item G: a dry run judges by the state after the move, as the run does.
+    leftover = make_skill(tmp_path / ".skills.xa-old-1a2b3c4d", "dup", extra={"ref.md": "r"}).parent
+    coming = make_skill(tmp_path / "claude-skills", "dup", extra={"ref.md": "r"})
+    shared = tmp_path / "agents"
+    shared.mkdir()
+    assert not fsutil.leftover_removable(leftover, shared)
+    assert fsutil.leftover_removable(leftover, shared, {"dup": coming})
+    write(coming / "ref.md", "changed")
+    assert not fsutil.leftover_removable(leftover, shared, {"dup": coming})
 
 
 
@@ -1073,6 +1147,7 @@ def _no_delete_command(text: str) -> bool:
         ("..xa-old-1a2b3c4d", None),
         (".a/b.xa-old-1a2b3c4d", None),
         ("skills.xa-old-1a2b3c4d", None),
+        (".skills.xa-old-1a2b3c4d\n", None),  # batch 4, item G: $ alone accepts a trailing newline
     ],
 )
 def test_leftover_original_accepts_only_names_set_aside_makes(name, original):
@@ -1157,3 +1232,112 @@ def test_leftover_removable_refuses_a_link_and_unreadable_files(tmp_path, monkey
 )
 def test_command_with_keeps_unsafe_values_out_of_the_command(value, command, alone):
     assert fsutil.command_with("xa skills link", value) == (command, alone)
+
+
+@pytest.mark.parametrize("quote", [chr(code) for code in range(0x2018, 0x2020)])
+def test_shell_safe_refuses_the_typographic_quotes_powershell_reads_as_quotes(quote):
+    # Batch 4, item J: PowerShell takes U+2018 to U+201F for quotes.
+    assert not fsutil.shell_safe(f"proj{quote}x")
+    assert fsutil.command_with("xa skills link", f"a{quote}b") == ("xa skills link <the name below>", f"a{quote}b")
+
+
+def test_shell_safe_still_accepts_plain_names():
+    assert fsutil.shell_safe("my-skill_2.0") and fsutil.shell_safe("D:/work/demo")
+
+
+# --- batch 4, L5: on Linux and macOS, links under the same root are relative symlinks -----------------
+
+
+def _pretend_posix(monkeypatch, aliases: dict | None = None) -> list[tuple[str, str, bool]]:
+    """Take the symlink path of create_dir_link and record os.symlink calls instead of making links.
+
+    aliases: folders that are symlinks, mapped to where they really are (what realpath returns).
+    """
+    made: list[tuple[str, str, bool]] = []
+    monkeypatch.setattr(fsutil.sys, "platform", "linux")
+
+    def realpath(path, *args, **kwargs):
+        text = os.path.abspath(path)
+        for alias, real in (aliases or {}).items():
+            alias = os.path.abspath(alias)
+            if text == alias or text.startswith(alias + os.sep):
+                text = os.path.abspath(real) + text[len(alias) :]
+        return text
+
+    monkeypatch.setattr(fsutil.os.path, "realpath", realpath)
+    monkeypatch.setattr(
+        fsutil.os, "symlink", lambda src, dst, target_is_directory=False: made.append((src, os.fspath(dst), target_is_directory))
+    )
+    return made
+
+
+@pytest.mark.parametrize("case", ["plain home", "~/.claude is a link in home", "both in dotfiles", "outside the root"])
+def test_create_dir_link_uses_a_relative_path_under_the_root(tmp_path, monkeypatch, case):
+    home = tmp_path / "home"
+    folder = home / ".claude" / "skills"
+    target = home / ".agents" / "skills" / "demo"
+    aliases: dict = {}
+    expected = os.path.join("..", "..", ".agents", "skills", "demo")
+    if case == "~/.claude is a link in home":
+        aliases = {home / ".claude": home / "dotfiles" / "claude"}
+        expected = os.path.join("..", "..", "..", ".agents", "skills", "demo")
+    elif case == "both in dotfiles":
+        aliases = {home / ".claude": home / "dotfiles" / "claude", home / ".agents": home / "dotfiles" / "agents"}
+        expected = os.path.join("..", "..", "agents", "skills", "demo")
+    elif case == "outside the root":
+        folder = tmp_path / "claude-config" / "skills"  # CLAUDE_CONFIG_DIR outside home
+        expected = os.path.abspath(target)
+    made = _pretend_posix(monkeypatch, aliases)
+    fsutil.create_dir_link(folder / "demo", target, root=home)
+    assert made == [(expected, os.fspath(folder / "demo"), True)]
+
+
+def test_create_dir_link_in_a_project_is_relative(tmp_path, monkeypatch):
+    project = tmp_path / "proj"
+    made = _pretend_posix(monkeypatch)
+    fsutil.create_dir_link(project / ".claude" / "skills", project / ".agents" / "skills", root=project)
+    assert made == [(os.path.join("..", ".agents", "skills"), os.fspath(project / ".claude" / "skills"), True)]
+
+
+def test_read_link_target_starts_relative_content_at_the_real_folder(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    _pretend_posix(monkeypatch, {home / ".claude": home / "dotfiles" / "claude"})
+    monkeypatch.setattr(fsutil.os, "readlink", lambda path: os.path.join("..", "..", "..", ".agents", "skills", "demo"))
+    found = fsutil.read_link_target(home / ".claude" / "skills" / "demo")
+    assert found == Path(os.path.normpath(home / ".agents" / "skills" / "demo"))
+
+
+def test_tree_walks_handle_a_tree_deeper_than_the_recursion_limit(tmp_path):
+    # Batch 4, item H: a crafted .claude/skills can be deeper than Python's recursion limit.
+    deep = tmp_path / "deep"
+    leaf = deep.joinpath(*["d"] * 60)
+    write(leaf / "SKILL.md", "x")
+    limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(len(inspect.stack(0)) + 40)  # far fewer frames than the tree is deep
+    try:
+        digest = fsutil.tree_hash(deep)
+        differences = fsutil.tree_differences(deep, deep)
+        fsutil.remove_tree(deep)
+    finally:
+        sys.setrecursionlimit(limit)
+    assert len(digest) == 64 and differences == [] and not deep.exists()
+
+
+def test_link_text_without_a_root_is_the_absolute_path(tmp_path):
+    target = tmp_path / "a" / ".." / "target"
+    assert fsutil.link_text(tmp_path / "link", target, None) == os.path.abspath(target)
+
+
+@windows_only
+def test_read_link_target_on_another_drive_keeps_the_real_path(tmp_path, monkeypatch):
+    # A relative symlink in a folder that is really on another drive (through a junction).
+    link = tmp_path / "skills" / "demo"
+    real_parent = "Z:\\elsewhere\\skills"
+
+    def realpath(path, *args, **kwargs):
+        text = os.path.abspath(path)
+        return real_parent if text == os.path.abspath(link.parent) else text
+
+    monkeypatch.setattr(fsutil.os.path, "realpath", realpath)
+    monkeypatch.setattr(fsutil.os, "readlink", lambda path: "..\\shared\\demo")
+    assert fsutil.read_link_target(link) == Path("Z:\\elsewhere\\shared\\demo")

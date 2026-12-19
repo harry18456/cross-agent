@@ -8,6 +8,7 @@ from pathlib import Path
 from xa import gitignore, homes, mcp, skills, sync
 from xa import project as project_mod
 from xa.fsutil import (
+    REMOVE_LINK_COMMAND,
     UnsafePathError,
     XaError,
     decode_for_display,
@@ -15,10 +16,9 @@ from xa.fsutil import (
     find_leftovers,
     home_display,
     is_link,
-    is_network_path,
     is_within,
     link_kind,
-    read_link_target,
+    link_target_display,
     rel_display,
     same_path,
     shell_safe,
@@ -30,10 +30,11 @@ from xa.markdown import (
     find_references,
     import_path,
     inline_references,
+    network_reference,
     parse_frontmatter,
 )
 from xa.output import emit_json, say
-from xa.report import Finding, format_findings, has_errors, summarize
+from xa.report import Finding, format_findings, has_errors, spelling_findings, summarize
 
 AGY_MAX_BYTES = 24_000
 AGENTS_MD_MAX_LINES = 80  # decision 0001: AGENTS.md is a map, not the knowledge itself
@@ -110,7 +111,7 @@ def _check_agents_md(project: Path, home: Path, at_home: bool) -> list[Finding]:
         )
     for number, target in inline_references(text):
         found = import_path(target, project, home)
-        if is_network_path(target) or is_network_path(found):  # never open it: see is_network_path
+        if network_reference(target, home):  # never open it: see is_network_path
             out.append(
                 Finding(
                     "warning",
@@ -227,16 +228,16 @@ def _check_skill_dirs(project: Path, home: Path, at_home: bool) -> list[Finding]
             )
         )
     elif state in ("wrong", "broken"):
-        target = _show(read_link_target(claude), project, home)
+        target = link_target_display(claude, project)
         detail = "which does not exist" if state == "broken" else "not .agents/skills"
-        out.append(
-            Finding(
-                "error",
-                f"claude-skills-link-{state}",
-                f".claude/skills is a {link_kind(claude)} to {target}, {detail}.",
-                "Remove the link (rmdir .claude/skills)"
-                + (", then share skills one at a time with `xa skills share NAME`." if at_home else ", then run `xa link`."),
+        if not at_home and project_mod.left_by_a_move(claude) is not None:
+            fix = "Run `xa link`: it replaces the link."
+        else:
+            fix = f"Remove the link ({REMOVE_LINK_COMMAND} .claude/skills)" + (
+                ", then share skills one at a time with `xa skills share NAME`." if at_home else ", then run `xa link`."
             )
+        out.append(
+            Finding("error", f"claude-skills-link-{state}", f".claude/skills is a {link_kind(claude)} to {target}, {detail}.", fix)
         )
     return out
 
@@ -262,6 +263,7 @@ def _check_skills(project: Path) -> list[Finding]:
                     "Make it a real folder (the whole .agents/skills may be a link).",
                 )
             )
+        out.extend(spelling_findings("skill-md-case", folder, shown, "SKILL.md", "the tools do not see this skill"))
         skill_md = folder / "SKILL.md"
         if not skill_md.is_file():
             continue
@@ -336,21 +338,32 @@ def _check_gitignore(project: Path, at_home: bool) -> list[Finding]:
             )
         ]
     out = []
-    for entry in project_mod.GITIGNORE_LINES:
+    for entry, repo in project_mod.gitignore_states(project, lines).items():
         path = entry.removeprefix("/")
-        state = gitignore.repo_state(project, path, lines)
+        state = repo.state
+        # A tracked path stays in git after the line is added: say both steps at once.
+        untrack = (
+            f" Then run `{gitignore.untrack_command(project, path)}`: git tracks {path} now (the files on disk stay)."
+            if state != gitignore.IGNORED and gitignore.is_tracked(project, path)
+            else ""
+        )
         if state == gitignore.MISSING:
             folder_only = any(line in (f"{path}/", f"/{path}/") for line in lines)
             hint = f" A line that ends in / matches folders only, and {path} is a link." if folder_only else ""
+            if repo.bang is not None:
+                hint += f" Line {repo.bang.line} of {repo.bang.file} ({repo.bang.pattern}) un-ignores it."
             out.append(
                 Finding(
                     "warning",
                     "gitignore-missing-entry",
                     f"The repository's .gitignore does not ignore {path}, so `git add -A` would commit it.{hint} "
                     f"Rules in .git/info/exclude or a global excludes file do not count: clones do not have them.",
-                    f"Add the line {entry} to .gitignore."
-                    if at_home
-                    else f"Run `xa init`, or add the line {entry} to .gitignore.",
+                    (
+                        f"Add the line {entry} at the end of .gitignore."
+                        if at_home
+                        else f"Run `xa init`, or add the line {entry} at the end of .gitignore."
+                    )
+                    + untrack,
                 )
             )
         elif state == gitignore.IGNORED and gitignore.is_tracked_despite_rule(project, path):
@@ -362,16 +375,9 @@ def _check_gitignore(project: Path, at_home: bool) -> list[Finding]:
                     f"Run `{gitignore.untrack_command(project, path)}`. git stops tracking it; the files on disk stay.",
                 )
             )
-        elif state == gitignore.UNIGNORED:
-            # The user wrote a ! rule on purpose: report it, but do not ask to undo it.
-            out.append(
-                Finding(
-                    "info",
-                    "gitignore-entry-unignored",
-                    f"A ! rule in .gitignore un-ignores {path}, so git commits it.",
-                    f"Keep the rule if {path} belongs in git; otherwise remove it.",
-                )
-            )
+        elif state == gitignore.UNIGNORED and repo.bang is not None:
+            problem, fix = project_mod.unignored_text(entry, repo.bang)
+            out.append(Finding("warning", "gitignore-entry-unignored", problem[:1].upper() + problem[1:], fix + untrack))
     if gitignore.has_entry(lines, project_mod.OLD_HANDOFF_LINE):
         out.append(
             Finding(
@@ -435,6 +441,7 @@ def check_project(project: Path, home: Path) -> list[Finding]:
     return [
         *findings,
         *_check_agents_md(project, home, at_home),
+        *([] if at_home else spelling_findings("agents-md-case", project, "", "AGENTS.md", "the tools do not read it")),
         *_check_claude_md(project, home),
         *_check_other_instructions(project),
         *_check_skill_dirs(project, home, at_home),
@@ -520,7 +527,7 @@ def _check_sync(dirs: UserDirs) -> list[Finding]:
         )
     elif displays:
         source = sync.source_from_display(displays[0], home)
-        if is_network_path(displays[0]) or is_network_path(source):  # never open it: see is_network_path
+        if network_reference(displays[0], home):  # never open it: see is_network_path
             out.append(
                 Finding(
                     "info",
@@ -569,13 +576,35 @@ def _check_sync(dirs: UserDirs) -> list[Finding]:
         return out
     except XaError as exc:
         return [*out, Finding("warning", "sync-source-invalid", exc.oneline(), "Fix the source, then run `xa sync`.")]
-    # Plain `xa sync` also creates missing targets; suggest only what updates existing ones.
-    missing = any(tp.action == "create" for tp in plan.targets)
+    # A block-mode target that exists without an xa block was never synced: the user's own
+    # file, which they may have left out on purpose (xa sync --only).
+    unsynced = {
+        tp.name
+        for tp in plan.targets
+        if tp.action == "update" and tp.name not in sync.FILE_MODE_TARGETS and tp.name not in recorded
+    }
+    # Plain `xa sync` also creates missing targets and adds blocks to unsynced ones; suggest only what
+    # updates the targets xa wrote.
+    others = unsynced or any(tp.action == "create" for tp in plan.targets)
     stale = [tp.name for tp in plan.targets if tp.action not in ("create", "unchanged", "refused")]
+    stale = [name for name in stale if name not in unsynced]
     for tp in plan.targets:
         shown = home_display(tp.path, home)
         if tp.action == "refused":
             out.append(Finding("warning", "sync-refused", f"{shown}: {tp.refused}", "See `xa sync --dry-run`."))
+        elif tp.name in unsynced:
+            tool = TOOL_NAMES[tp.name]
+            command, path = _sync_command(source, home, [tp.name])
+            out.append(
+                Finding(
+                    "info",
+                    "sync-target-unsynced",
+                    f"{shown} has no xa block: xa sync has not written to it, so {tool} does not get the "
+                    "shared instructions.",
+                    f"Run `{command}` if you want them there.{_note(path)}",
+                    path,
+                )
+            )
         elif tp.action == "create":
             # Not a stale copy: the user may not use this tool at all.
             tool = TOOL_NAMES[tp.name]
@@ -590,7 +619,7 @@ def _check_sync(dirs: UserDirs) -> list[Finding]:
                 )
             )
         elif tp.action != "unchanged":
-            command, path = _sync_command(source, home, stale if missing else None)
+            command, path = _sync_command(source, home, stale if others else None)
             out.append(
                 Finding(
                     "warning",

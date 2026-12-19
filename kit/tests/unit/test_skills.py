@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,7 @@ from .helpers import (
     make_link,
     make_skill,
     skill_text,
+    symlinks_supported,
     tree_snapshot,
     write,
 )
@@ -256,7 +258,7 @@ def test_share_dry_run_changes_nothing(home, run_xa):
 def test_share_rolls_back_when_link_creation_fails(home, run_xa, monkeypatch):
     make_skill(claude(home), "demo")
 
-    def fail(link, target):
+    def fail(link, target, root=None):
         raise OSError("no junctions today")
 
     monkeypatch.setattr(skills, "create_dir_link", fail)
@@ -273,7 +275,7 @@ def test_share_reports_unreadable_link(home, tmp_path, run_xa, monkeypatch):
     empty = tmp_path / "empty"
     empty.mkdir()
     real_create = fsutil.create_dir_link
-    monkeypatch.setattr(skills, "create_dir_link", lambda link, target: real_create(link, empty))
+    monkeypatch.setattr(skills, "create_dir_link", lambda link, target, root=None: real_create(link, empty, root=root))
     code, _, err = run_xa("skills", "share", "demo")
     assert code == 1
     assert "SKILL.md" in err
@@ -473,7 +475,7 @@ def test_share_dedupe_moves_the_copy_back_when_the_link_fails(home, run_xa, monk
     make_skill(claude(home), "demo", extra={"ref.md": "mine"})
     make_skill(agents(home), "demo", extra={"ref.md": "mine"})
 
-    def fail(link, target):
+    def fail(link, target, root=None):
         raise OSError("no junctions today")
 
     monkeypatch.setattr(skills, "create_dir_link", fail)
@@ -553,7 +555,7 @@ def _exdev(self, path):
     raise OSError(errno.EXDEV, "cross-device link")
 
 
-def _no_link(link, target):
+def _no_link(link, target, root=None):
     raise OSError("no junctions today")
 
 
@@ -606,8 +608,8 @@ def test_status_warns_about_leftover_copies(home, run_xa):
     assert finding["level"] == "warning"
     assert "~/.claude/skills/.demo.xa-old-1a2b3c4d" in finding["message"]
     # Round 4: no copy in ~/.agents/skills, so the user checks it; the path stands alone.
-    assert finding["fix"] == "Check the folder, then delete it yourself:"
-    assert finding["path"] == str(claude(home) / ".demo.xa-old-1a2b3c4d")
+    assert finding["fix"] == "Check the folder, then delete it yourself. Its path, relative to ~/.claude/skills:"
+    assert finding["path"] == ".demo.xa-old-1a2b3c4d"
     assert data["skills"] == []
 
 
@@ -866,7 +868,19 @@ def test_skills_link_keeps_a_leftover_that_differs(home, run_xa):
     assert code == 0 and leftover.is_dir()
     lines = out.splitlines()
     index = next(i for i, line in enumerate(lines) if line.startswith("warning:"))
-    assert lines[index + 1] == f"  {leftover}"
+    assert lines[index + 1] == "  .demo.xa-old-1a2b3c4d"
+
+
+def test_skills_share_dry_run_says_what_the_run_does_with_a_leftover(home, run_xa):
+    # Batch 4, item G: after the move the leftover's files are in ~/.agents/skills, so the run deletes it.
+    make_skill(claude(home), "demo", extra={"ref.md": "r"})
+    leftover = claude(home) / ".demo.xa-old-1a2b3c4d"
+    shutil.copytree(claude(home) / "demo", leftover)
+    code, out, _ = run_xa("skills", "share", "demo", "--dry-run")
+    assert code == 0 and "would remove ~/.claude/skills/.demo.xa-old-1a2b3c4d" in out
+    assert "does not delete it" not in out and leftover.is_dir()
+    assert run_xa("skills", "share", "demo")[0] == 0
+    assert not os.path.lexists(leftover)
 
 
 def test_skills_share_deletes_the_leftover_of_that_skill(home, run_xa):
@@ -892,7 +906,7 @@ def test_skills_link_dry_run_keeps_the_leftover(home, run_xa):
 
 
 def test_skills_link_reports_a_leftover_it_cannot_delete(home, run_xa, monkeypatch):
-    leftover = _user_leftover(home)
+    _user_leftover(home)
 
     def locked(path):
         raise PermissionError(13, "locked by an editor")
@@ -900,7 +914,8 @@ def test_skills_link_reports_a_leftover_it_cannot_delete(home, run_xa, monkeypat
     monkeypatch.setattr(skills, "remove_set_aside", locked)
     code, _, err = run_xa("skills", "link", "demo")
     assert code == 1
-    assert "locked by an editor" in err and f"  {leftover}" in err.splitlines()
+    assert "locked by an editor" in err and "  .demo.xa-old-1a2b3c4d" in err.splitlines()
+    assert "relative to ~/.claude/skills" in err
 
 
 def test_status_puts_no_unsafe_skill_name_into_a_command(home, run_xa):
@@ -921,3 +936,92 @@ def test_link_error_puts_no_unsafe_name_into_a_command(home, run_xa):
     code, _, err = run_xa("skills", "link", name)
     assert code == 2
     assert "run `xa skills share <the name below>`" in err and f"  {name}" in err.splitlines()
+
+
+# --- batch 4, L5: on Linux and macOS, links under home are relative symlinks ------------------
+
+
+def _keep_in(home: Path, folder: Path, *names: str) -> None:
+    """Keep ~/.<name> in folder/<name>, reached through a symlink (a dotfiles setup)."""
+    for name in names:
+        real = folder / name
+        real.mkdir(parents=True)
+        os.symlink(real, home / f".{name}", target_is_directory=True)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="xa makes junctions on Windows")
+@pytest.mark.parametrize(
+    ("kept", "expected"),
+    [
+        ((), ("..", "..", ".agents", "skills", "demo")),
+        (("claude",), ("..", "..", "..", ".agents", "skills", "demo")),
+        (("claude", "agents"), ("..", "..", "agents", "skills", "demo")),
+    ],
+    ids=["plain home", "~/.claude in dotfiles", "both in dotfiles"],
+)
+def test_skills_link_writes_a_relative_symlink_under_home(home, tmp_path, run_xa, kept, expected):
+    if not symlinks_supported(tmp_path):
+        pytest.skip("this system cannot create symlinks")
+    _keep_in(home, home / "dotfiles", *kept)
+    make_skill(agents(home), "demo")
+    assert run_xa("skills", "link", "demo")[0] == 0
+    assert os.readlink(claude(home) / "demo") == os.path.join(*expected)
+    assert (claude(home) / "demo" / "SKILL.md").is_file()
+    code, out, _ = run_xa("skills", "link", "demo")
+    assert code == 0 and "already" in out
+    _, data = status_json(run_xa)
+    assert not any(f["code"] == "skill-link-broken" for f in data["findings"])
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="xa makes junctions on Windows")
+def test_skills_share_writes_a_relative_symlink_with_claude_in_dotfiles(home, tmp_path, run_xa):
+    if not symlinks_supported(tmp_path):
+        pytest.skip("this system cannot create symlinks")
+    _keep_in(home, home / "dotfiles", "claude")
+    make_skill(claude(home), "demo")
+    assert run_xa("skills", "share", "demo")[0] == 0
+    assert os.readlink(claude(home) / "demo") == os.path.join("..", "..", "..", ".agents", "skills", "demo")
+    assert (claude(home) / "demo" / "SKILL.md").is_file()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="xa makes junctions on Windows")
+def test_skills_link_writes_an_absolute_symlink_outside_home(home, tmp_path, run_xa):
+    if not symlinks_supported(tmp_path):
+        pytest.skip("this system cannot create symlinks")
+    _keep_in(home, tmp_path / "elsewhere", "claude")  # ~/.claude lives outside home
+    make_skill(agents(home), "demo")
+    assert run_xa("skills", "link", "demo")[0] == 0
+    assert os.readlink(claude(home) / "demo") == os.path.realpath(agents(home) / "demo")
+
+
+def test_status_explains_skills_whose_names_differ_only_in_case(home, run_xa):
+    # Batch 4, L7: share and link refuse such names, so status must not suggest them.
+    make_skill(agents(home), "Demo")
+    make_skill(claude(home), "demo", body=skill_text("Demo"))
+    _, data = status_json(run_xa)
+    case = next(f for f in data["findings"] if f["code"] == "skill-name-case")
+    assert case["level"] == "warning"
+    assert "~/.agents/skills/Demo" in case["message"] and "~/.claude/skills/demo" in case["message"]
+    assert "Windows and macOS" in case["message"] and "Rename" in case["fix"]
+    assert "skill-not-in-claude" not in codes(data)
+    assert not any("`xa skills" in f["fix"] for f in data["findings"])  # no command to copy
+    assert run_xa("skills", "link", "Demo")[0] == 2  # the command it does not suggest is refused
+
+
+def test_status_warns_about_skill_md_spelled_in_another_case(home, run_xa):
+    write(agents(home) / "demo" / "skill.md", skill_text("demo"))
+    _, data = status_json(run_xa)
+    case = next(f for f in data["findings"] if f["code"] == "skill-md-case")
+    assert "~/.agents/skills/demo/skill.md" in case["message"] and case["fix"] == "Rename it to SKILL.md."
+
+
+def test_status_header_keeps_a_gap_when_every_name_is_short(home, run_xa):
+    # Batch 4, L6: names shorter than SKILL used to give the header SKILLWHERE.
+    make_skill(agents(home), "ab")
+    make_skill(agents(home), "x")
+    code, out, _ = run_xa("skills", "status")
+    assert code == 0
+    header = next(line for line in out.splitlines() if line.startswith("SKILL"))
+    assert header.startswith("SKILL  WHERE")
+    rows = [line for line in out.splitlines() if line.startswith(("ab ", "x "))]
+    assert rows and all(row.index("~/") == header.index("WHERE") for row in rows)

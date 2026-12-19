@@ -149,3 +149,77 @@ def test_mask_toml_hides_url_and_args_it_cannot_read():
     text = "[mcp_servers.r]\nurl = 'https://u:p@h/m?key=k'\nargs = 3\n"
     masked = masking.mask_toml(text)
     assert "url = \"***\"" in masked and "args = \"***\"" in masked
+
+
+# --- batch 4, item F: more ways to pass a secret in args and URLs -----------------------------------
+
+
+@pytest.mark.parametrize(
+    ("url", "shown"),
+    [
+        ("https://mcp.example.com/m#access_token=abc&x=1", "https://mcp.example.com/m#access_token=***&x=***"),
+        ("https://mcp.example.com/m#frag", "https://mcp.example.com/m#***"),
+        (
+            "https://hooks.example.com/services/T0123ABCD/abcdefghij1234567890XY",
+            "https://hooks.example.com/services/T0123ABCD/***",
+        ),
+        ("https://mcp.example.com/v1/2b7e151628aed2a6abf7158809cf4f3c/mcp", "https://mcp.example.com/v1/***/mcp"),
+        ("https://mcp.example.com/u/tok_1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f", "https://mcp.example.com/u/***"),
+        ("https://mcp.example.com/server-filesystem-for-everyone/mcp", None),  # no digit
+        ("https://mcp.example.com/12345678901234567890123/mcp", None),  # no letter
+        ("https://mcp.example.com/abc123def456ghi789j/mcp", None),  # 19 characters
+        ("https://mcp.example.com/abc123def456ghi789j.json", None),  # a dot: not a token
+    ],
+)
+def test_mask_url_hides_fragment_values_and_path_parts_that_look_like_tokens(url, shown):
+    assert masking.mask_url(url) == (url if shown is None else shown)
+
+
+@pytest.mark.parametrize(
+    ("args", "shown"),
+    [
+        # docker run -e NAME=VALUE: the value after NAME=
+        (
+            ["run", "-e", "GITHUB_TOKEN=ghp_x", "-e", "DEBUG=1", "a=b=c", "image"],
+            ["run", "-e", "GITHUB_TOKEN=***", "-e", "DEBUG=***", "a=***", "image"],
+        ),
+        (["not an id=1", "1A=2", "-x=1"], ["not an id=1", "1A=2", "-x=1"]),
+        # any value with :// is a URL
+        (["--url", "https://u:p@h/m?k=v"], ["--url", "https://***:***@h/m?k=***"]),
+        (["https://h/m#token=t"], ["https://h/m#token=***"]),
+        (["--endpoint=https://u:p@h/m"], ["--endpoint=https://***:***@h/m"]),
+        # headers
+        (
+            ["-H", "Authorization: Bearer t", "--header", "X-Key: k", "--header=Cookie: c", "--HEADER", "h"],
+            ["-H", "***", "--header", "***", "--header=***", "--HEADER", "***"],
+        ),
+        # more secret flag names
+        (
+            ["--passwd", "a", "--passphrase", "b", "--client-cred", "c", "--cookie", "d", "--session-id", "e"],
+            ["--passwd", "***", "--passphrase", "***", "--client-cred", "***", "--cookie", "***", "--session-id", "***"],
+        ),
+        (["--conn-str", "f", "--ConnectionString=g"], ["--conn-str", "***", "--ConnectionString=***"]),
+        (
+            ["--pat", "p", "--db-pwd", "w", "--dsn=d", "--jwt", "j", "--pass", "x", "--gh_PAT", "y"],
+            ["--pat", "***", "--db-pwd", "***", "--dsn=***", "--jwt", "***", "--pass", "***", "--gh_PAT", "***"],
+        ),
+        # ... but not names that only contain those letters
+        (
+            ["--path", "/tmp", "--pattern", "*.md", "--passive", "x", "--compat", "y", "--jwtish", "z"],
+            ["--path", "/tmp", "--pattern", "*.md", "--passive", "x", "--compat", "y", "--jwtish", "z"],
+        ),
+    ],
+)
+def test_mask_args_hides_more_kinds_of_secrets(args, shown):
+    assert masking.mask_args(args) == shown
+
+
+def test_secret_note_says_masking_is_best_effort():
+    from xa import targets
+
+    assert "best effort" in targets.SECRET_NOTE and "out of git" in targets.SECRET_NOTE
+    assert "--show-secrets" in targets.SECRET_NOTE
+
+
+def test_mask_args_keeps_values_that_are_not_strings():
+    assert masking.mask_args(["--port", 8080, None, True]) == ["--port", 8080, None, True]

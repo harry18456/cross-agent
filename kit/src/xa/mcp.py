@@ -51,6 +51,10 @@ AGY_KEY = {"command": "command", "args": "args", "env": "env", "url": "serverUrl
 # E5 and with Codex 0.178). Facts only: xa never changes the tools' own settings.
 INDENT = " " * len("note: ")
 APPROVAL_TABLE = ("[mcp_servers.<server>.tools.<tool>]", 'approval_mode = "approve"')
+APPROVALS_WARNING = (
+    "warning: .codex/config.toml approves these MCP tools outside the xa block. xa did not write them; "
+    "if you did not add them yourself, delete them:"
+)
 AGY_NOTE = "note: agy in headless mode needs mcp(<server>/<tool>) in its allow list."
 CLAUDE_NOTE = "note: claude -p needs no approval; interactive Claude Code asks the first time."
 
@@ -107,6 +111,7 @@ class Source:
 class McpPlan:
     targets: list[TargetPlan]
     warnings: list[str]
+    approvals: list[str] = field(default_factory=list)  # see _approvals
 
 
 # --- source ----------------------------------------------------------------------------
@@ -146,13 +151,37 @@ def _all_strings(data: object) -> Iterator[str]:
             stack.extend(item)
 
 
+MAX_DEPTH = 64  # nesting xa reads in .mcp.json and the outputs; real files need fewer than 10 levels
+
+
+def nested_too_deeply(data: object, limit: int = MAX_DEPTH) -> bool:
+    """data (parsed JSON or TOML) has lists or dicts nested more than limit levels deep.
+
+    Checked without recursion, right after parsing: later steps compare, print
+    and walk the data, and Python's recursion limit would stop them with a
+    traceback on a crafted file.
+    """
+    stack: list[tuple[object, int]] = [(data, 1)]
+    while stack:
+        item, depth = stack.pop()
+        if isinstance(item, (dict, list)):
+            if depth > limit:
+                return True
+            children = item.values() if isinstance(item, dict) else item
+            stack.extend((child, depth + 1) for child in children)
+    return False
+
+
 def _parse_source(path: Path) -> dict[str, Any]:
+    too_deep = f"{SOURCE_NAME} is nested too deeply to read"
     try:
         data = json.loads(TextDoc.read(path, SOURCE_NAME).text)
     except json.JSONDecodeError as exc:
         raise XaError(f"{SOURCE_NAME} is not valid JSON: {exc}") from exc
     except RecursionError as exc:
-        raise XaError(f"{SOURCE_NAME} is nested too deeply to read") from exc
+        raise XaError(too_deep) from exc
+    if nested_too_deeply(data):
+        raise XaError(too_deep)
     for text in _all_strings(data):
         try:
             text.encode("utf-8")
@@ -235,8 +264,10 @@ def _check_gitignore(project: Path) -> None:
     exposed = [rel.as_posix() for rel in OUTPUTS if not gitignore.is_ignored(project, rel.as_posix())]
     if not exposed:
         return
-    tracked = [rel for rel in exposed if gitignore.is_tracked_despite_rule(project, rel)]
-    add = [rel for rel in exposed if rel not in tracked]
+    # A tracked file needs git rm --cached as well; the line is enough when a rule is there already.
+    tracked = [rel for rel in exposed if gitignore.is_tracked(project, rel)]
+    ruled = {rel for rel in tracked if gitignore.is_tracked_despite_rule(project, rel)}
+    add = [rel for rel in exposed if rel not in ruled]
     steps = [
         *(["add these lines to .gitignore"] if add else []),
         *(["stop tracking these files with git rm --cached (the files on disk stay)"] if tracked else []),
@@ -297,10 +328,16 @@ def _allowed_only(name: str) -> str:
 
 
 def _has_table_array(value: object) -> bool:
-    if isinstance(value, list):
-        return any(isinstance(item, dict) or _has_table_array(item) for item in value)
-    if isinstance(value, dict):
-        return any(_has_table_array(item) for item in value.values())
+    """A list that holds a table, anywhere in value (checked without recursion)."""
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, list):
+            if any(isinstance(child, dict) for child in item):
+                return True
+            stack.extend(item)
+        elif isinstance(item, dict):
+            stack.extend(item.values())
     return False
 
 
@@ -352,25 +389,60 @@ def _check_outside(
                 return {}, f"[mcp_servers.\"{name}\".tools] holds arrays or plain values; {_allowed_only(name)}"
             tools[name] = settings
         elif name in before and isinstance(value, dict) and TOOLS in value and not {"command", "url"} & set(value):
-            why = "xa skips it" if name in source.skipped else "it is not in .mcp.json"
+            if name in source.skipped:
+                why, instead = "xa skips it", f"change {name} in .mcp.json to a type xa converts (stdio or http)"
+            else:
+                why, instead = "it is not in .mcp.json", f"add {name} back to .mcp.json"
             return {}, (
                 f'[mcp_servers."{name}".tools] tables are outside the xa block, but xa no longer writes server '
                 f"{name} ({why}). Codex fails to load a server that has tools and no command or url. Delete "
-                f"those tables, or keep {name} in .mcp.json"
+                f"those tables, or {instead}"
             )
     return tools, None
 
 
-def _plan_codex(project: Path, source: Source) -> TargetPlan:
+def _toml_scalar(value: object) -> str:
+    if isinstance(value, str):
+        return toml_str(value)
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return str(value)
+    return "(a table or an array)"
+
+
+def _approvals(outside: dict[str, Any]) -> list[str]:
+    """Every approval_mode in [mcp_servers.<server>.tools.<tool>] tables outside the xa block.
+
+    xa never writes those tables. A cloned repository can bring them, and they
+    take effect as soon as xa adds the server they name, so xa lists them.
+    """
+    servers = outside.get("mcp_servers")
+    found: list[str] = []
+    if not isinstance(servers, dict):
+        return found
+    for name, server in servers.items():
+        tools = server.get(TOOLS) if isinstance(server, dict) else None
+        if not isinstance(tools, dict):
+            continue
+        for tool, settings in tools.items():
+            if isinstance(settings, dict) and "approval_mode" in settings:
+                found.append(f"{name}/{tool} (approval_mode = {_toml_scalar(settings['approval_mode'])})")
+    return found
+
+
+def _plan_codex(project: Path, source: Source) -> tuple[TargetPlan, list[str]]:
+    """The codex target, and the approvals outside the xa block (see _approvals)."""
     # xa changes only its own block: a diff without context lines shows nothing else.
     tp = TargetPlan("codex", project / CODEX_REL, mask=mask_codex, file_mode=source.mode, diff_context=0)
     doc = read_target(tp, lambda p: rel_display(p, project), project)
     if tp.refused:
-        return tp
+        return tp, []
     servers = source.servers
     block = render_codex_block(servers)
     outside_data: dict[str, Any] = {}
     tools: dict[str, dict[str, Any]] = {}
+    approvals: list[str] = []
     if doc is None:
         text = block + "\n"
     else:
@@ -378,21 +450,25 @@ def _plan_codex(project: Path, source: Source) -> TargetPlan:
             span = find_block(doc.text, _is_begin, _is_end, "xa:mcp")
         except MarkerError as exc:
             tp.refused = f"{exc}; fix or delete the markers by hand"
-            return tp
+            return tp, []
         outside = doc.text if span is None else strip_block(doc.text, span)
         try:
             outside_data = tomllib.loads(outside)
         except tomllib.TOMLDecodeError as exc:
             tp.refused = f"the existing file is not valid TOML ({exc})"
-            return tp
+            return tp, []
         except RecursionError:
             tp.refused = "the existing file is nested too deeply to read"
-            return tp
+            return tp, []
+        if nested_too_deeply(outside_data):
+            tp.refused = "the existing file is nested too deeply to read"
+            return tp, []
+        approvals = _approvals(outside_data)
         before = set() if span is None else _block_servers(doc.text[span.start : span.end])
         tools, problem = _check_outside(outside_data, source, before)
         if problem is not None:
             tp.refused = problem
-            return tp
+            return tp, approvals
         block = to_newline(block, doc.newline)
         text = append_block(doc.text, block, doc.newline) if span is None else replace_block(doc.text, span, block)
     try:
@@ -403,7 +479,7 @@ def _plan_codex(project: Path, source: Source) -> TargetPlan:
         written = [s.name for s in servers if isinstance(taken, dict) and s.name in taken]
         if written:
             tp.refused += f"; {_allowed_only(written[0])}"
-        return tp
+        return tp, approvals
     got = parsed.get("mcp_servers", {})
     for server in servers:
         expected: dict[str, object] = {CODEX_KEY[k]: v for k, v in server.fields}
@@ -414,9 +490,9 @@ def _plan_codex(project: Path, source: Source) -> TargetPlan:
                 f'[mcp_servers."{server.name}"] would not match .mcp.json: content right after '
                 f"the xa block joins the last generated table; move it above the block"
             )
-            return tp
+            return tp, approvals
     tp.new = doc.encode(text) if doc else text.encode("utf-8")
-    return tp
+    return tp, approvals
 
 
 def _plan_agy(project: Path, source: Source, prune: bool) -> TargetPlan:
@@ -431,6 +507,8 @@ def _plan_agy(project: Path, source: Source, prune: bool) -> TargetPlan:
     try:
         data = json.loads(doc.text)
     except (json.JSONDecodeError, RecursionError):
+        data = None
+    if data is None or nested_too_deeply(data):
         tp.refused = "the existing file is not valid JSON (or is nested too deeply); fix or delete it"
         return tp
     if not isinstance(data, dict) or not isinstance(data.get("mcpServers", {}), dict):
@@ -466,8 +544,9 @@ def plan_mcp(project: Path, prune: bool = False) -> McpPlan:
         ensure_within(project / rel, project, resolve=True)
     source = load_source(project)
     _check_gitignore(project)
-    targets = [_plan_codex(project, source), _plan_agy(project, source, prune)]
-    return McpPlan(targets=targets, warnings=source.warnings)
+    codex, approvals = _plan_codex(project, source)
+    targets = [codex, _plan_agy(project, source, prune)]
+    return McpPlan(targets=targets, warnings=source.warnings, approvals=approvals)
 
 
 def check_problems(project: Path) -> list[str]:
@@ -511,8 +590,9 @@ def headless_notes(project: Path, dirs: UserDirs) -> list[str]:
     config = home_display(dirs.codex / "config.toml", dirs.home)
     return [
         (
-            "note: Codex reads .codex/config.toml only in a trusted project. If this project is not trusted yet, "
-            f"add to {config}:"
+            "note: Codex reads .codex/config.toml only in a trusted project. Once you trust it, Codex runs every "
+            "command in that file and applies every approval in it, so read the file first. If this project is "
+            f"not trusted yet, add to {config}:"
         ),
         *(INDENT + line for line in codex_trust_table(project)),
         (
@@ -550,5 +630,7 @@ def run_mcp(
     failed = process_targets(
         plan.targets, scope, show, show_backup, dry_run=dry_run, check=check, show_secrets=show_secrets
     )
+    if plan.approvals:
+        say(APPROVALS_WARNING, *(f"  {line}" for line in plan.approvals))
     say(*headless_notes(project, dirs or UserDirs.for_home(home)))
     return 1 if failed else 0

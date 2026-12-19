@@ -13,7 +13,13 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from xa.fsutil import StrPath, expand_home, normalize_newlines
+from xa.fsutil import (
+    StrPath,
+    expand_home,
+    is_network_path,
+    is_within,
+    normalize_newlines,
+)
 
 SPEC_FIELDS = ("name", "description", "license", "compatibility", "metadata", "allowed-tools")
 
@@ -197,6 +203,20 @@ def import_path(target: str, base: StrPath, home: StrPath) -> Path:
     """
     path = expand_home(target, home)
     return path if path.is_absolute() else Path(base) / path
+
+
+def network_reference(target: str, home: StrPath) -> bool:
+    """@target names a network location by itself (see fsutil.is_network_path).
+
+    Only the text counts, and what a leading ~ expands to when that leaves home
+    (~///host/share is //host/share). Where the file that holds the mention is
+    does not count: a relative path or ~/path in a project or home on a share
+    (\\\\wsl.localhost\\...) stays on that share, which the user chose.
+    """
+    if is_network_path(target):
+        return True
+    expanded = expand_home(target, home)
+    return is_network_path(expanded) and not is_within(expanded, home)
 
 
 def inline_references(text: str) -> list[tuple[int, str]]:

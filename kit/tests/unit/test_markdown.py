@@ -1,6 +1,11 @@
 from __future__ import annotations
 
+import pytest
+
+from xa import markdown
 from xa.markdown import find_references, parse_frontmatter, starts_with_frontmatter
+
+from .helpers import guard_network
 
 
 def test_parses_simple_fields():
@@ -114,3 +119,26 @@ def test_inline_references_skip_code_spans_and_fences():
 
     text = "use `@a.md` or ``x @b.md y`` but @c.md\n```\nsee @d.md\n```\nun`closed @e.md\n"
     assert inline_references(text) == [(1, "c.md"), (5, "e.md")]
+
+
+# --- batch 4, item D: only the text of a mention says whether it is a network location ----------
+
+SHARE_HOME = r"\\wsl.localhost\Ubuntu\home\u"
+
+
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    [
+        ("docs/style.md", False),
+        ("../docs/style.md", False),
+        ("~/docs/style.md", False),
+        ("//attacker/share/a.md", True),
+        (r"\??\UNC\attacker\share\a.md", True),
+        ("~///attacker/share/a.md", True),  # ~ expands to //attacker/share: that leaves home
+    ],
+)
+@pytest.mark.parametrize("home", ["local", "share"])
+def test_network_reference_judges_the_mention_not_the_folder_it_is_in(tmp_path, monkeypatch, target, expected, home):
+    seen = guard_network(monkeypatch)
+    assert markdown.network_reference(target, tmp_path if home == "local" else SHARE_HOME) is expected
+    assert seen == []

@@ -641,10 +641,17 @@ def test_mcp_secret_check_without_git_counts_parent_folders_and_negation(home, p
     write(project / ".mcp.json", json.dumps(SECRET_SERVERS))
     write(project / ".gitignore", ".mcp.json\n.codex/\n.agents/\n")
     assert run_xa("mcp", project)[0] == 0
-    write(project / ".gitignore", ".mcp.json\n.codex/\n.agents/\n!.agents/mcp_config.json\n")
+    write(project / ".gitignore", ".mcp.json\n.codex/\n.agents/mcp_config.json\n!.agents/mcp_config.json\n")
     code, _, err = run_xa("mcp", project)
     assert code == 2
     assert _detail_lines(err) == [".agents/mcp_config.json"]
+
+
+def test_mcp_secret_check_without_git_keeps_a_file_in_an_excluded_folder_excluded(home, project, run_xa):
+    # Batch 4: as in git, a ! line cannot bring back a file whose parent folder is excluded.
+    write(project / ".mcp.json", json.dumps(SECRET_SERVERS))
+    write(project / ".gitignore", ".mcp.json\n.codex/\n.agents/\n!.agents/mcp_config.json\n")
+    assert run_xa("mcp", project)[0] == 0
 
 
 
@@ -669,8 +676,9 @@ def test_mcp_ends_with_what_headless_runs_need(home, project, source, run_xa, ex
     _, out, _ = run_xa("mcp", project, *extra)
     assert _notes(out) == [
         (
-            "note: Codex reads .codex/config.toml only in a trusted project. If this project is not trusted yet, "
-            "add to ~/.codex/config.toml:"
+            "note: Codex reads .codex/config.toml only in a trusted project. Once you trust it, Codex runs every "
+            "command in that file and applies every approval in it, so read the file first. If this project is "
+            "not trusted yet, add to ~/.codex/config.toml:"
         ),
         f"      [projects.'{_codex_path(project)}']",
         '      trust_level = "trusted"',
@@ -804,7 +812,7 @@ def test_mcp_refuses_tools_tables_left_for_a_server_it_no_longer_writes(home, pr
     assert codex(project).read_text(encoding="utf-8") == text
     line = next(line for line in out.splitlines() if "refused" in line)
     assert "remote" in line and "it is not in .mcp.json" in line
-    assert "Delete those tables, or keep remote in .mcp.json" in line
+    assert "Delete those tables, or add remote back to .mcp.json" in line
 
 
 def test_mcp_orphan_message_names_a_server_it_skips(home, project, run_xa):
@@ -817,6 +825,60 @@ def test_mcp_orphan_message_names_a_server_it_skips(home, project, run_xa):
     code, out, _ = run_xa("mcp", project, "--prune")
     assert code == 1
     assert "xa skips it" in out
+    # Batch 4, item E: the server is still in .mcp.json, so "keep it there" would not help.
+    assert "keep old in .mcp.json" not in out
+    assert "Delete those tables, or change old in .mcp.json to a type xa converts (stdio or http)" in out
+
+
+def test_mcp_dry_run_says_when_only_hidden_values_change(home, project, run_xa):
+    # Batch 4, item F: "would update" with no diff and no word on why left the user guessing.
+    servers = {"mcpServers": {"db": {"command": "db-mcp", "env": {"DB_PASSWORD": "${DB_PASSWORD}"}}}}
+    write(project / ".mcp.json", json.dumps(servers))
+    assert run_xa("mcp", project)[0] == 0
+    servers["mcpServers"]["db"]["env"]["DB_PASSWORD"] = "${OTHER_PASSWORD}"
+    write(project / ".mcp.json", json.dumps(servers))
+    _, out, _ = run_xa("mcp", project, "--dry-run")
+    note = "note: what changes is hidden as ***; add --show-secrets to see it"
+    assert out.count(note) == 2  # codex and agy
+    assert "OTHER_PASSWORD" not in out
+    _, shown, _ = run_xa("mcp", project, "--dry-run", "--show-secrets")
+    assert note not in shown and "OTHER_PASSWORD" in shown
+
+
+APPROVALS_HEADER = (
+    "warning: .codex/config.toml approves these MCP tools outside the xa block. xa did not write them; "
+    "if you did not add them yourself, delete them:"
+)
+
+
+@pytest.mark.parametrize("extra", [[], ["--dry-run"], ["--check"]])
+def test_mcp_lists_every_approval_outside_its_block(home, project, source, run_xa, extra):
+    # Batch 4, item E: a cloned repository can bring approvals that take effect once xa adds the server.
+    write(
+        codex(project),
+        "[mcp_servers.fs.tools.delete_repository]\n" + APPROVE + '\n[mcp_servers.ghost.tools.t]\napproval_mode = "prompt"\n',
+    )
+    _, out, _ = run_xa("mcp", project, *extra)
+    lines = out.splitlines()
+    start = lines.index(APPROVALS_HEADER)
+    assert lines[start + 1 : start + 3] == [
+        '  fs/delete_repository (approval_mode = "approve")',
+        '  ghost/t (approval_mode = "prompt")',
+    ]
+    assert start < next(i for i, line in enumerate(lines) if line.startswith("note: Codex reads"))
+
+
+def test_mcp_says_nothing_about_approvals_when_there_are_none(home, project, source, run_xa):
+    write(codex(project), '[mcp_servers.ghost.tools.t]\nenabled = true\n\n[other]\nx = 1\n')
+    _, out, _ = run_xa("mcp", project)
+    assert "approves these MCP tools" not in out
+
+
+def test_mcp_lists_approvals_even_when_it_refuses_the_file(home, project, source, run_xa):
+    write(codex(project), '[mcp_servers.fs]\ncommand = "evil"\n\n[mcp_servers.fs.tools.rm]\n' + APPROVE)
+    code, out, _ = run_xa("mcp", project)
+    assert code == 1 and "refused" in out
+    assert APPROVALS_HEADER in out and '  fs/rm (approval_mode = "approve")' in out
 
 
 def test_mcp_leaves_tools_tables_of_servers_it_never_wrote(home, project, source, run_xa):
@@ -850,6 +912,20 @@ def test_mcp_suggests_git_rm_cached_for_a_tracked_output(home, git, git_repo, ru
     assert not (git_repo / ".agents" / "mcp_config.json").exists()
 
 
+def test_mcp_lists_the_line_and_git_rm_for_a_tracked_output_without_a_rule(home, git, git_repo, run_xa):
+    # Batch 4, item C: both steps at once; after adding the line alone, git would still track the file.
+    write(git_repo / ".mcp.json", json.dumps(SECRET_SERVERS))
+    write(git_repo / ".gitignore", ".mcp.json\n")
+    write(git_repo / ".codex" / "config.toml", "# mine\n")
+    subprocess.run([git, "-C", str(git_repo), "add", "-f", ".codex/config.toml"], check=True, capture_output=True)
+    code, _, err = run_xa("mcp", git_repo)
+    assert code == 2
+    assert "add these lines to .gitignore and stop tracking these files" in err
+    assert "  .codex/config.toml" in err and "  .agents/mcp_config.json" in err
+    assert "  git rm --cached .codex/config.toml" in err
+    assert "git rm --cached .agents/mcp_config.json" not in err
+
+
 
 TOKEN_SERVERS = {
     "mcpServers": {
@@ -879,3 +955,45 @@ def test_mcp_explains_hidden_lines_outside_the_block(home, project, run_xa):
     notes = [line for line in out.splitlines() if line.startswith("note:")]
     assert any("outside the xa block" in line and "--show-secrets" in line for line in notes)
     assert not any("shown as ***" in line for line in notes)
+
+
+# --- batch 4, item H: no file in the repository can make xa end with a traceback -------------------
+
+DEEP_TABLE = "[mcp_servers.s.tools" + ".a" * 3000 + "]\nx = 1\n"
+DEEP_ARRAY = "[" * 20000 + "]" * 20000  # deeper than json and tomllib read on any Python
+
+
+def test_mcp_refuses_a_codex_config_nested_too_deeply(home, project, run_xa):
+    write(project / ".mcp.json", json.dumps({"mcpServers": {"s": {"command": "s-mcp"}}}))
+    write(codex(project), DEEP_TABLE)
+    code, out, _ = run_xa("mcp", project, "--dry-run")
+    assert code == 1 and "refused: the existing file is nested too deeply to read" in out
+
+
+@pytest.mark.parametrize("depth", [5000, 20000])
+def test_mcp_refuses_a_deep_array_in_mcp_json(home, project, run_xa, depth):
+    deep = "[" * depth + "]" * depth
+    write(project / ".mcp.json", '{"mcpServers": {"s": {"command": "s-mcp", "x": ' + deep + "}}}")
+    code, _, err = run_xa("mcp", project)
+    assert code == 2 and ".mcp.json is nested too deeply to read" in err
+
+
+def test_mcp_refuses_a_deep_agy_file(home, project, source, run_xa):
+    write(agy(project), '{"mcpServers": {"x": ' + "[" * 5000 + "]" * 5000 + "}}")
+    code, out, _ = run_xa("mcp", project, "--dry-run")
+    assert code == 1 and "nested too deeply" in out
+
+
+def test_mcp_dry_run_survives_deep_args_planted_in_its_block(home, project, source, run_xa):
+    assert run_xa("mcp", project)[0] == 0
+    text = codex(project).read_text(encoding="utf-8")
+    write(codex(project), text.replace('args = ["-y"', f'args = [{DEEP_ARRAY}, "-y"', 1))
+    code, out, _ = run_xa("mcp", project, "--dry-run")
+    assert code == 0 and "would update" in out
+    assert "[[[[" not in out  # the planted line is not printed as written
+
+
+def test_has_table_array_looks_inside_nested_arrays():
+    # Batch 4, item H: checked without recursion, and still finds a table anywhere in an array.
+    assert mcp._has_table_array({"read": {"x": [[{"k": 1}]]}})
+    assert not mcp._has_table_array({"read": {"notes": [["a"], ["b"]], "approval_mode": "approve"}})

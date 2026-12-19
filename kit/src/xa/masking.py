@@ -1,9 +1,10 @@
 """Hide values that may be secrets when xa prints MCP config diffs.
 
-Hidden: every env and headers value; the user name, password and every query
-value of a URL (url, serverUrl); and in args, the value after a flag whose
-name has key, token, secret, password, auth or bearer in it. This is best
-effort; keeping the files out of git is the real protection.
+Hidden: every env and headers value; in a URL (url, serverUrl, and any args
+value with ://), the user name, password, every query and fragment value and
+path parts that look like tokens; and in args, the value after a secret flag
+(see secret_flag) or after -H and --header, and the value of NAME=VALUE.
+This is best effort; keeping the files out of git is the real protection.
 
 Both maskers keep the line structure, so a diff of masked texts lines up with
 the real one. They over-mask rather than under-mask, and never fail on
@@ -21,11 +22,39 @@ MASK = '"***"'
 HIDDEN = "***"
 SECRET_KEYS = frozenset({"env", "headers", "http_headers"})
 URL_KEYS = frozenset({"url", "serverUrl"})
-_SECRET_FLAG = re.compile(r"key|token|secret|password|auth|bearer", re.IGNORECASE)
+_SECRET_WORDS = re.compile(
+    r"key|token|secret|password|passwd|passphrase|auth|bearer|cred|cookie|session|conn", re.IGNORECASE
+)
+_SECRET_PARTS = frozenset({"pat", "pwd", "dsn", "jwt", "pass"})  # whole parts only: --path stays
+_HEADER_FLAGS = frozenset({"-H", "--header"})
+_TOKEN_PART = re.compile(r"[A-Za-z0-9_-]{20,}")
+_ENV_ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+
+
+def secret_flag(name: str) -> bool:
+    """A flag name (without its dashes) that may come with a secret.
+
+    It has key, token, secret, password, passwd, passphrase, auth, bearer,
+    cred, cookie, session or conn in it, or a part (split at characters other
+    than letters and digits) that is pat, pwd, dsn, jwt or pass. Any case.
+    """
+    if _SECRET_WORDS.search(name):
+        return True
+    return any(part.lower() in _SECRET_PARTS for part in re.split(r"[^A-Za-z0-9]+", name))
+
+
+def _token_like(part: str) -> bool:
+    """20 or more letters, digits, _ and -, with at least one letter and one digit."""
+    return bool(_TOKEN_PART.fullmatch(part)) and any(c.isalpha() for c in part) and any(c.isdigit() for c in part)
+
+
+def _mask_pairs(text: str) -> str:
+    items = (item.partition("=") for item in text.split("&"))
+    return "&".join(f"{name}={HIDDEN}" if eq else HIDDEN for name, eq, _value in items)
 
 
 def mask_url(url: str) -> str:
-    """url with its user name, password and every query value hidden."""
+    """url with its user name, password, query and fragment values, and token-like path parts hidden."""
     try:
         parts = urlsplit(url)
     except ValueError:
@@ -34,23 +63,33 @@ def mask_url(url: str) -> str:
     if "@" in netloc:
         userinfo, _, host = netloc.rpartition("@")
         netloc = f"{HIDDEN}:{HIDDEN}@{host}" if ":" in userinfo else f"{HIDDEN}@{host}"
-    query = parts.query
-    if query:
-        items = (item.partition("=") for item in query.split("&"))
-        query = "&".join(f"{name}={HIDDEN}" if eq else HIDDEN for name, eq, _value in items)
-    if (netloc, query) == (parts.netloc, parts.query):
+    path = "/".join(HIDDEN if _token_like(part) else part for part in parts.path.split("/"))
+    query = _mask_pairs(parts.query) if parts.query else parts.query
+    fragment = _mask_pairs(parts.fragment) if parts.fragment else parts.fragment
+    if (netloc, path, query, fragment) == (parts.netloc, parts.path, parts.query, parts.fragment):
         return url
-    return urlunsplit((parts.scheme, netloc, parts.path, query, parts.fragment))
+    return urlunsplit((parts.scheme, netloc, path, query, fragment))
 
 
 def _mask_arg(value: object, after_flag: bool) -> tuple[object, bool]:
     """(value to show, whether the next value follows a secret flag)."""
     if after_flag:
         return HIDDEN, False
-    if isinstance(value, str) and value.startswith("-"):
-        name, eq, _rest = value.lstrip("-").partition("=")
-        if _SECRET_FLAG.search(name):
+    if not isinstance(value, str):
+        return value, False
+    if value.startswith("-"):
+        if value in _HEADER_FLAGS or value.lower() == "--header":
+            return value, True
+        name, eq, rest = value.lstrip("-").partition("=")
+        if secret_flag(name) or (eq and name.lower() == "header"):
             return (value[: value.index("=") + 1] + HIDDEN, False) if eq else (value, True)
+        if eq and "://" in rest:
+            return value[: value.index("=") + 1] + mask_url(rest), False
+        return value, False
+    if _ENV_ASSIGN.match(value):  # NAME=VALUE, as in docker run -e NAME=VALUE
+        return value[: value.index("=") + 1] + HIDDEN, False
+    if "://" in value:
+        return mask_url(value), False
     return value, False
 
 
@@ -200,9 +239,13 @@ def _opens_multiline(value: str) -> str | None:
 def _toml_value(name: str, value: str) -> str | None:
     """url or args written the way xa writes them (JSON-compatible TOML), masked; None when unchanged."""
     try:
-        data = json.loads(value.strip())
-    except ValueError:
-        return MASK  # not what xa writes: hide it all
+        return _toml_value_or_raise(name, value)
+    except (ValueError, RecursionError):
+        return MASK  # not what xa writes (or nested too deeply to read): hide it all
+
+
+def _toml_value_or_raise(name: str, value: str) -> str | None:
+    data = json.loads(value.strip())
     if name in URL_KEYS and isinstance(data, str):
         shown: object = mask_url(data)
     elif name == "args" and isinstance(data, list):

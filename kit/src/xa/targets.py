@@ -24,9 +24,11 @@ from xa.output import say
 from xa.report import render_diff
 
 SECRET_NOTE = (
-    "note: values that may be secrets are shown as *** (env and headers values, URL passwords and query "
-    "values, args after key or token flags); add --show-secrets to see them"
+    "note: values that may be secrets are shown as *** (env and headers values, URL passwords, query values "
+    "and token-like parts, args after secret flags, and NAME=VALUE args). This is best effort: keeping these "
+    "files out of git is what protects secrets. Add --show-secrets to see them"
 )
+ONLY_HIDDEN_NOTE = "note: what changes is hidden as ***; add --show-secrets to see it"
 HIDDEN_LINE = "# (a line outside the xa block; not shown)"
 HIDDEN_NOTE = (
     "note: lines outside the xa block are not shown, since they are yours and may hold secrets; "
@@ -131,6 +133,8 @@ def _diff_lines(tp: TargetPlan, shown: str, show_secrets: bool) -> list[str]:
     masked = render_diff(tp.old, tp.new, shown, tp.mask, context=tp.diff_context)
     if masked == lines:
         return masked
+    if not masked:  # the files differ only in hidden values
+        return [ONLY_HIDDEN_NOTE]
     body = masked[2:]  # after the ---/+++ lines
     notes = [SECRET_NOTE] if any("***" in line for line in body) else []
     if any(HIDDEN_LINE in line for line in body):

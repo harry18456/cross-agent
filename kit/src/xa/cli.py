@@ -160,6 +160,9 @@ def main(argv: list[str] | None = None) -> int:
     except OSError as exc:
         say(f"xa: error: {exc}", err=True)
         return 1
+    except RecursionError:  # a last guard: a file or folder nested more deeply than xa can follow
+        say("xa: error: something xa read is nested too deeply to follow (the lines above show what was done)", err=True)
+        return 1
     except KeyboardInterrupt:
         say("xa: interrupted (the lines above show what was done)", err=True)
         return 130

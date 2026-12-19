@@ -88,6 +88,11 @@ NETWORK_PATHS = (
     r"\\?\UNC\attacker\share\a.md",
     r"\\.\pipe\xa-probe",
     r"\\attacker@SSL\DavWWWRoot\a.md",
+    # Batch 4, item D: NT forms, either slash.
+    r"\??\UNC\attacker\share\a.md",
+    "/??/UNC/attacker/share/a.md",
+    r"\??\GLOBALROOT\Device\Mup\attacker\share\a.md",
+    "/??/GLOBALROOT/Device/Mup/attacker/share/a.md",
 )
 
 
@@ -98,7 +103,28 @@ def _network(value: object) -> bool:
         return False
     if isinstance(text, bytes):
         text = text.decode("utf-8", "replace")
-    return text[:2] in ("\\\\", "//", "\\/", "/\\")
+    text = text.replace("/", "\\")
+    if text[:2] == "\\\\":
+        return True
+    # \??\ starts an NT path: \??\UNC\... and \??\GLOBALROOT\Device\Mup\... reach other machines.
+    rest = text[4:]
+    return text[:4] == "\\??\\" and not (rest[1:2] == ":" and rest[:1].isalpha())
+
+
+def treat_as_share(monkeypatch, *roots: Path) -> None:
+    """Make xa take every path under roots for a network path, as for a project on \\\\wsl.localhost\\....
+
+    No path is opened over the network: only xa's judgement changes.
+    """
+    from xa import doctor, fsutil, markdown, sync
+
+    real = fsutil.is_network_path
+
+    def fake(path) -> bool:
+        return real(path) or any(fsutil.is_within(path, root) for root in roots)
+
+    for module in (fsutil, doctor, markdown, sync):
+        monkeypatch.setattr(module, "is_network_path", fake, raising=False)
 
 
 def guard_network(monkeypatch) -> list[str]:

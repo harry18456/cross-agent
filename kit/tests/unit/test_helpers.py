@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from xa import fsutil
+
 from .helpers import make_broken_link, make_link, tree_snapshot, write
 
 
@@ -31,7 +33,7 @@ def test_tree_snapshot_sees_empty_folders_and_link_targets_change(tmp_path):
     assert tree_snapshot(root) != before
     make_link(root / "l", a)
     with_a = tree_snapshot(root)
-    (root / "l").rmdir()
+    fsutil.remove_link(root / "l")  # batch 4, L4: rmdir removes only a junction
     make_link(root / "l", b)
     assert tree_snapshot(root) != with_a
 

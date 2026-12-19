@@ -16,6 +16,26 @@
    - `link <name>`：讓 Claude 看到一個已在 `~/.agents/skills/` 的 skill。
    - `status`：列出重複、內容不同、失效的 junction。
 
+## Linux 與 macOS 的連結（2026-12-19 補充）
+
+Linux 與 macOS 沒有 junction，xa 在這兩個系統建立 symlink。本檔寫 junction 的地方，在這兩個系統都是 symlink。
+
+1. symlink 存相對路徑。xa 用兩邊的真實路徑計算：`relpath(realpath(目標), realpath(連結所在的資料夾))`。
+2. 兩邊不在同一個根底下時，存絕對路徑。根的定義：專案層是專案根目錄，使用者層是 home。
+3. 專案層與使用者層用同一條規則。
+4. 已經存在、而且指向正確位置的連結，不論相對或絕對，都不重建。
+5. Windows 的 junction 只能存絕對路徑，不變。
+
+原因：
+
+- 絕對路徑的 symlink 在專案改名後失效（`21` §5.2，實測）。專案掛載到別的路徑時也一樣，例如 devcontainer。
+- 用 dotfiles 在 Linux 與 macOS 之間同步 `~/.claude` 時，兩邊的家目錄路徑不同，絕對路徑會失效（`20` §6.3，程式碼推論）。
+- 用真實路徑計算，是因為系統從連結實際所在的資料夾解析相對路徑。`~/.claude` 本身是 symlink 時，用字面上的路徑會算錯。
+
+不選的做法：使用者層維持絕對路徑。它在家目錄路徑改變時失效，而用真實路徑計算已經解決 `~/.claude` 是 symlink 的情況。
+
+代價：使用者之後把 `~/.claude` 搬到別處時（例如改成指向 dotfiles 的 symlink），裡面的相對連結會失效。`xa skills status` 會列出失效的連結，`xa skills link` 可以重建。
+
 ## 原因
 
 | 事實 | 來源 |
@@ -39,7 +59,7 @@
 
 - `agy` 的同名優先序：`~/.gemini/skills/` 與 `~/.gemini/config/skills/` 的同名 skill 會蓋過 `~/.agents/skills/`。`xa skills status` 會警告。
 - Copilot CLI 設了 `COPILOT_HOME` 後，不讀 `~/.agents/skills/`（`04`）。
-- junction 不能跨機器。換電腦要重新執行 `xa skills link`。
+- junction 不能跨機器。換電腦要重新執行 `xa skills link`。Linux 與 macOS 的相對 symlink 在設計上可以跟著 dotfiles 同步，但沒有跨機器實測。
 
 ## 驗證
 
@@ -48,3 +68,4 @@
 - `16` C5（已實測）：專案層的 `.claude/skills` junction 不會讓 Copilot CLI 重複列出 skill。
 - `16` §1.4（已實測）：設了 `COPILOT_HOME` 時，Copilot CLI 不讀 `~/.agents/skills/`。這是上面列的風險。
 - `19`（已實測）：Claude Code 2.1.352 把 `~/.claude/skills/` 底下的單一 skill junction 列為 `User` 層 skill。`agy` 1.6.0 列出 `~/.agents/skills/` 的 skill。專案層已在 `09` 實測。
+- `21`（已實測，WSL 的 Ubuntu 24.04）：xa 在 Linux 建立、移除、搬移 symlink 都正確，連結指向的內容沒有被刪。相對路徑的規則有單元測試，其中實際建立 symlink 的測試只在 Linux 與 macOS 執行。macOS 沒有實測。

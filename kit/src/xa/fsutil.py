@@ -24,7 +24,7 @@ import stat
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path, PureWindowsPath
@@ -35,9 +35,11 @@ LINK_MARKER_SUFFIX = ".xa-link.txt"
 # Windows virus scanners and indexers briefly lock new files; retry os.replace.
 RETRY_DELAYS = (0.02, 0.05, 0.1, 0.2, 0.4)
 LEFTOVER_MARK = ".xa-old-"  # set_aside names: .<name>.xa-old-<8 hex digits>
-_LEFTOVER_NAME = re.compile(r"^\.(.+)\.xa-old-[0-9a-f]{8}$")  # set_aside adds secrets.token_hex(4)
-# What create_dir_link makes on this platform.
-LINK_WORD = "junction" if os.name == "nt" else "symlink"
+_LEFTOVER_NAME = re.compile(r"\.(.+)\.xa-old-[0-9a-f]{8}")  # set_aside adds secrets.token_hex(4); use fullmatch
+# What create_dir_link makes on this platform, and the command that removes it (rmdir
+# cannot remove a symlink on Linux and macOS).
+LINK_WORD = "junction" if sys.platform == "win32" else "symlink"
+REMOVE_LINK_COMMAND = "rmdir" if sys.platform == "win32" else "unlink"
 # POSIX permission handling (private backup folders, copied file modes).
 POSIX = os.name != "nt"
 PRIVATE_DIR_MODE = 0o700
@@ -70,12 +72,17 @@ class UnsafePathError(XaError):
 
 
 def _isjunction_by_reparse_tag(path: StrPath) -> bool:
-    """Python 3.11 fallback: a junction is a mount-point reparse point."""
+    """Python 3.11 fallback: a junction is a mount-point reparse point. Junctions exist only on Windows."""
+    if sys.platform != "win32":
+        return False
+    tag = getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", None)
+    if tag is None:
+        return False
     try:
         st = os.lstat(path)
     except (OSError, ValueError):
         return False
-    return getattr(st, "st_reparse_tag", None) == stat.IO_REPARSE_TAG_MOUNT_POINT
+    return bool(getattr(st, "st_reparse_tag", None) == tag)
 
 
 if sys.version_info >= (3, 12):
@@ -109,11 +116,42 @@ def _strip_extended_prefix(raw: str) -> str:
 
 
 def read_link_target(link: Path) -> Path:
-    """Where a symlink or junction points, as an absolute normalized path."""
-    target = Path(_strip_extended_prefix(os.readlink(link)))
-    if not target.is_absolute():
-        target = Path(link).parent / target
-    return Path(os.path.normpath(target))
+    """Where a symlink or junction points, as an absolute normalized path.
+
+    Relative content starts at the real folder the link is in, as the system
+    reads it. That folder differs from link.parent when a folder on the way is
+    a link (~/.claude kept in a dotfiles folder). The result is then spelled
+    from the nearest folder above the link that holds it, so it reads like the
+    paths the user knows.
+    """
+    content = Path(_strip_extended_prefix(os.readlink(link)))
+    if content.is_absolute():
+        return Path(os.path.normpath(content))
+    parent = Path(os.path.abspath(Path(link).parent))
+    real = os.path.normpath(os.path.join(os.path.realpath(parent), content))
+    for folder in (parent, *parent.parents):
+        real_folder = os.path.realpath(folder)
+        if is_within(real, real_folder):
+            return Path(os.path.normpath(os.path.join(folder, os.path.relpath(real, real_folder))))
+    return Path(real)  # on another drive (Windows)
+
+
+def link_text(link: Path, target: Path, root: Path | None) -> str:
+    """What create_dir_link writes into a symlink at link (Linux and macOS).
+
+    When the folder the link is in and the target are both under root (the
+    project, or home for the user layer), a path relative to the real folder
+    the link is in, so the link still works after the root is moved. Both sides
+    are real paths: the system starts a relative link at the real folder it is
+    in. Otherwise the absolute real path. Without a root, the absolute path as given.
+    """
+    if root is None:
+        return os.path.abspath(target)
+    real_target = os.path.realpath(target)
+    real_parent, real_root = os.path.realpath(link.parent), os.path.realpath(root)
+    if is_within(real_parent, real_root) and is_within(real_target, real_root):
+        return os.path.relpath(real_target, real_parent)
+    return real_target
 
 
 def _norm(path: StrPath) -> str:
@@ -125,15 +163,21 @@ def is_network_path(path: StrPath) -> bool:
 
     Any file system call on such a path can send the user's Windows sign-in
     (an NTLM hash) to that machine, so xa never makes one for a path it read
-    from a file. Covers \\\\host\\share, //host/share, \\\\?\\UNC\\..., \\\\.\\... and
-    \\\\host@SSL\\....
+    from a file. Covers \\\\host\\share, //host/share, \\\\?\\UNC\\..., \\\\.\\...,
+    \\\\host@SSL\\... and the NT forms \\??\\UNC\\... and \\??\\GLOBALROOT\\Device\\Mup\\...,
+    with either slash. Any other \\??\\ path counts too, except \\??\\C:\\....
     """
     text = os.fspath(path)
-    return text[:2] in ("\\\\", "//", "\\/", "/\\") or PureWindowsPath(text).drive[:2] in ("\\\\", "//")
+    if text[:2] in ("\\\\", "//", "\\/", "/\\") or PureWindowsPath(text).drive[:2] in ("\\\\", "//"):
+        return True
+    nt = text.replace("/", "\\")
+    rest = nt[4:]
+    return nt[:4] == "\\??\\" and not (rest[1:2] == ":" and rest[:1].isascii() and rest[:1].isalpha())
 
 
 # Characters a shell may act on inside a double-quoted argument (sh, bash, PowerShell, cmd).
-_SHELL_UNSAFE = frozenset("\"'$`\\!%^&|;<>()*?[]{}")
+# PowerShell also takes the typographic quotes U+2018 to U+201F for quotes.
+_SHELL_UNSAFE = frozenset("\"'$`\\!%^&|;<>()*?[]{}" + "".join(chr(code) for code in range(0x2018, 0x2020)))
 
 
 def shell_safe(text: str) -> bool:
@@ -185,16 +229,19 @@ def entry_state(path: Path, expected_target: Path) -> str:
     return "file"
 
 
-def create_dir_link(link: Path, target: Path) -> None:
-    """Create a directory junction (Windows) or symlink (elsewhere) at link."""
-    target = Path(os.path.abspath(target))
-    if os.name == "nt":
+def create_dir_link(link: Path, target: Path, root: Path | None = None) -> None:
+    """Create a directory junction (Windows) or symlink (elsewhere) at link.
+
+    A junction always holds an absolute path. A symlink holds what link_text
+    says: relative when link and target are under root, absolute otherwise.
+    """
+    if sys.platform == "win32":
         import _winapi
 
         # CreateJunction(target, junction): the first argument is what it points to.
-        _winapi.CreateJunction(str(target), str(link))
+        _winapi.CreateJunction(os.path.abspath(target), str(link))
     else:
-        os.symlink(target, link, target_is_directory=True)
+        os.symlink(link_text(link, target, root), link, target_is_directory=True)
 
 
 def remove_link(path: Path) -> None:
@@ -262,20 +309,28 @@ def _remove_empty_dir(path: Path) -> None:
 
 
 def remove_tree(path: Path) -> None:
-    """Delete a real directory tree. Nested links are removed, never followed."""
+    """Delete a real directory tree. Nested links are removed, never followed.
+
+    Without recursion (a crafted tree can be deeper than Python's recursion
+    limit): files and links go first, folder by folder, then the folders,
+    each after everything inside it.
+    """
     if is_link(path):
         raise XaError(f"refusing to delete {path} as a tree: it is a link")
-    with os.scandir(path) as it:
-        entries = list(it)
-    for entry in entries:
-        child = Path(entry.path)
-        if is_link(child):
-            remove_link(child)
-        elif entry.is_dir(follow_symlinks=False):
-            remove_tree(child)
-        else:
-            _unlink_file(child)
-    _remove_empty_dir(path)
+    folders = [path]  # each folder comes after the folder it is in
+    for folder in folders:  # grows while it runs
+        with os.scandir(folder) as it:
+            entries = list(it)
+        for entry in entries:
+            child = Path(entry.path)
+            if is_link(child):
+                remove_link(child)
+            elif entry.is_dir(follow_symlinks=False):
+                folders.append(child)
+            else:
+                _unlink_file(child)
+    for folder in reversed(folders):
+        _remove_empty_dir(folder)
 
 
 def is_cross_volume(exc: OSError) -> bool:
@@ -338,7 +393,7 @@ def leftover_original(name: str) -> str | None:
     The original must be a valid skill name made of shell-safe characters, so
     a folder planted with a crafted name is never taken for a leftover.
     """
-    match = _LEFTOVER_NAME.match(name)
+    match = _LEFTOVER_NAME.fullmatch(name)
     if match is None or not shell_safe(match.group(1)):
         return None
     try:
@@ -363,19 +418,23 @@ def find_leftovers(folder: Path, original: str | None = None) -> list[Path]:
     return sorted(found)
 
 
-def leftover_removable(leftover: Path, shared: Path) -> bool:
+def leftover_removable(leftover: Path, shared: Path, moved: Mapping[str, Path] | None = None) -> bool:
     """True when xa may delete leftover: it holds no link, and each of its files
     has a file with the same content at the same place under shared.
 
     A leftover is usually a half-deleted copy, so this compares file by file (a
     file missing from the leftover is fine), never a hash of the whole tree. It
     never enters a link (os.walk enters junctions on older Pythons).
+    moved: for a dry run, the folders a planned move brings into shared, by
+    name ({"demo": .claude/skills/demo}); their files count as if moved.
     """
     if is_link(leftover):
         return False
     try:
         for rel, kind, path in _iter_tree(leftover):
-            twin = shared.joinpath(*rel.split("/"))
+            first, _, rest = rel.partition("/")
+            coming = (moved or {}).get(first) if rest else None
+            twin = coming.joinpath(*rest.split("/")) if coming is not None else shared.joinpath(*rel.split("/"))
             if kind == "link" or not stat.S_ISREG(os.lstat(path).st_mode) or not twin.is_file():
                 return False
             if os.path.samefile(path, twin) or not filecmp.cmp(path, twin, shallow=False):
@@ -385,13 +444,29 @@ def leftover_removable(leftover: Path, shared: Path) -> bool:
     return True
 
 
-def leftover_note(path: Path, shown: str, shared: Path, shared_shown: str, rerun: str) -> tuple[str, str, str]:
+def delete_yourself(root_shown: str) -> str:
+    """The fix for a folder the user must check and delete; its path relative to root follows on its own line."""
+    return f"Check the folder, then delete it yourself. Its path, relative to {root_shown}:"
+
+
+def leftover_note(
+    path: Path,
+    shown: str,
+    shared: Path,
+    shared_shown: str,
+    rerun: str,
+    root: Path,
+    root_shown: str,
+    moved: Mapping[str, Path] | None = None,
+) -> tuple[str, str, str]:
     """(message, fix, path to show on its own line) for a leftover set-aside folder.
 
     rerun: the command that deletes it when leftover_removable allows. xa never
-    prints a delete command: a folder name could carry shell syntax.
+    prints a delete command: a folder name could carry shell syntax. Nor the
+    absolute path: the project folder's own name could. The path shown is
+    relative to root (root_shown says what that is). moved: see leftover_removable.
     """
-    if leftover_removable(path, shared):
+    if leftover_removable(path, shared, moved):
         return (
             (
                 f"{shown} is a copy xa set aside and did not finish deleting. Every file in it is also in "
@@ -405,24 +480,37 @@ def leftover_note(path: Path, shown: str, shared: Path, shared_shown: str, rerun
             f"{shown} is a copy xa set aside and did not finish deleting. Some files in it are not in "
             f"{shared_shown}, differ from it, or are links, so xa does not delete it."
         ),
-        "Check the folder, then delete it yourself:",
-        os.path.abspath(path),
+        delete_yourself(root_shown),
+        rel_display(path, root),
     )
 
 
-def _iter_tree(root: Path, rel: str = "") -> Iterable[tuple[str, str, Path]]:
-    """Yield (relative posix path, kind, absolute path) without following nested links."""
-    with os.scandir(root) as it:
+def _entries(folder: Path, rel: str) -> Iterator[tuple[str, Path, bool]]:
+    """(relative posix path, path, is a real folder) for each entry of folder, by name."""
+    with os.scandir(folder) as it:
         entries = sorted(it, key=lambda e: e.name)
-    for entry in entries:
-        child_rel = f"{rel}/{entry.name}" if rel else entry.name
-        child = Path(entry.path)
+    return iter([(f"{rel}/{e.name}" if rel else e.name, Path(e.path), e.is_dir(follow_symlinks=False)) for e in entries])
+
+
+def _iter_tree(root: Path) -> Iterable[tuple[str, str, Path]]:
+    """Yield (relative posix path, kind, absolute path) without following nested links.
+
+    Depth first, by name, and without recursion: a crafted tree can be deeper
+    than Python's recursion limit.
+    """
+    stack = [_entries(root, "")]
+    while stack:
+        item = next(stack[-1], None)
+        if item is None:
+            stack.pop()
+            continue
+        rel, child, is_dir = item
         if is_link(child):
-            yield child_rel, "link", child
-        elif entry.is_dir(follow_symlinks=False):
-            yield from _iter_tree(child, child_rel)
+            yield rel, "link", child
+        elif is_dir:
+            stack.append(_entries(child, rel))
         else:
-            yield child_rel, "file", child
+            yield rel, "file", child
 
 
 def _entry_digest(kind: str, path: Path) -> bytes:
@@ -561,6 +649,12 @@ def rel_display(path: StrPath, root: StrPath) -> str:
     """Show a path relative to a project root, in posix form."""
     rel = os.path.relpath(os.path.abspath(path), os.path.abspath(root))
     return Path(rel).as_posix()
+
+
+def link_target_display(link: Path, project: Path) -> str:
+    """Where a link points, for messages: relative inside the project, absolute elsewhere."""
+    target = read_link_target(link)
+    return rel_display(target, project) if is_within(target, project) else target.as_posix()
 
 
 # --- text ------------------------------------------------------------------------

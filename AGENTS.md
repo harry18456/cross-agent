@@ -19,6 +19,7 @@
 - Setup：`cd kit && uv sync`
 - Test：`cd kit && uv run pytest -q`
 - Type check：`cd kit && uv run mypy src`
+- Type check（Linux 與 macOS 的設定）：`cd kit && uv run mypy src --platform linux`、`cd kit && uv run mypy src --platform darwin`
 - Lint：`cd kit && uv run ruff check src tests`
 - 端到端測試會呼叫真的 CLI 與模型，有費用。只在需要時執行：`cd kit && XA_E2E=1 uv run pytest tests/e2e -q`
 
