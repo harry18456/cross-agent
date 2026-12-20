@@ -339,6 +339,38 @@
 
 GitHub 有一則 changelog 標題為「Agent Plugins 1.0 in VS Code, Copilot CLI, and the Copilot app」（[GitHub changelog 2026-08-12](https://github.blog/changelog/2026-08-12-agent-plugins-1-0-in-vs-code-copilot-cli-and-the-copilot-app)，release notes；本次只看到搜尋結果標題，沒有讀全文）。
 
+**實例：同一個資料夾同時是 Claude Code plugin 與 Agent Plugin**
+
+來源：公開 repo [ASUS-Display/asus-display-control](https://github.com/ASUS-Display/asus-display-control)，commit `b991646`（2026-12-18）。2026-12-20 讀取檔案，沒有安裝，也沒有執行其中的程式。
+
+| 檔案 | 讀它的工具 | 內容 |
+| --- | --- | --- |
+| `.claude-plugin/marketplace.json`（repo 根目錄） | Claude Code | marketplace 名稱 `asus-display`；plugin 的 `source` 是 `./plugins/asus-display-control` |
+| `plugins/<name>/.claude-plugin/plugin.json` | Claude Code | Claude 格式的 manifest |
+| `plugins/<name>/plugin.json` | Agent Plugins 的 client | 帶 `$schema` 的 manifest |
+| `plugins/<name>/.mcp.json` | Claude Code | `command` 是 `${CLAUDE_PLUGIN_ROOT}/server/dwc` |
+| `plugins/<name>/mcp.json` | Agent Plugins 的 client | 帶 `$schema` 與 `"type": "stdio"`；`command` 是 `./server/dwc` |
+| `plugins/<name>/skills/<name>/SKILL.md`、`plugins/<name>/server/` | 兩種格式共用 | 各只有一份 |
+
+- 兩份 manifest 只差 2 行：`$schema` 那一行，以及 `description` 的用字（本機 `diff`）。
+- 根目錄的 `plugin.json` 只用本節列出的頂層欄位，`$schema` 的值也相符。`mcp.json` 的 `command` 以 `./` 開頭。這兩項是本機用腳本檢查的，依據是本節記錄的規則，沒有用官方 schema 驗證。
+- 兩份 MCP 設定描述同一個 server。差別是 `command` 的寫法、`type` 與 `$schema`。
+- 所以兩種格式之間重複的只有 4 個小檔。skill 與執行檔不重複。
+- repo 只有一個 marketplace 檔，就是 `.claude-plugin/marketplace.json`。該 README 給 Codex 的指令用了它的名稱（`asus-display-control@asus-display`）。這和 `02` §4.5 記錄的「Codex 也認 `.claude-plugin/marketplace.json`」一致。
+- `server/` 同時放 macOS 的 `dwc` 與 Windows 的 `dwc.exe`。兩份 MCP 設定的 `command` 都不寫副檔名。各工具在 Windows 是否會找到 `dwc.exe`，本專案沒有測。
+- 這個 plugin 的 skill 與 MCP 是做同一件事的兩種方式。skill 執行內附的 CLI；CLI 不能執行時，改用 MCP 的工具（`SKILL.md` 的 Prerequisites；plugin 的 `README.md` 寫「The agent can use either one」）。
+
+該 README 列出的安裝指令如下。本專案沒有執行過：
+
+| 工具 | 指令 |
+| --- | --- |
+| Claude Code | `/plugin install asus-display-control --marketplace ASUS-Display/asus-display-control` |
+| Codex CLI | `codex plugin marketplace add ASUS-Display/asus-display-control`，再執行 `codex plugin add asus-display-control@asus-display` |
+| Copilot CLI | `copilot plugin install ASUS-Display/asus-display-control:plugins/asus-display-control` |
+| `agy` | `agy plugin install https://github.com/ASUS-Display/asus-display-control/tree/main/plugins/asus-display-control` |
+
+該 README 把 Codex、Copilot、`agy` 標為「via Agent Plugins」，並寫明「Claude uses its own plugin format」。這和上面的相容 client 清單一致。
+
 ### 6.2 Hooks
 
 - 沒有找到任何正式、中立的 hooks 標準。
@@ -479,6 +511,7 @@ GitHub 有一則 changelog 標題為「Agent Plugins 1.0 in VS Code, Copilot CLI
 - [agent-plugins.org](https://agent-plugins.org/)、[specification](https://agent-plugins.org/specification)、[implement a client](https://agent-plugins.org/client-implementers/implement-an-agent-plugins-client)
 - [compatible-clients.ts](https://github.com/agentplugins/agent-plugins-site/blob/main/lib/compatible-clients.ts)、[GOVERNANCE.md](https://github.com/agentplugins/agent-plugins-spec/blob/main/GOVERNANCE.md)
 - [GitHub changelog 2026-08-12](https://github.blog/changelog/2026-08-12-agent-plugins-1-0-in-vs-code-copilot-cli-and-the-copilot-app)（release notes，未讀全文）
+- [ASUS-Display/asus-display-control](https://github.com/ASUS-Display/asus-display-control)（同時提供兩種格式的實例；commit `b991646`，只讀取檔案）
 
 **其他**
 

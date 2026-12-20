@@ -662,7 +662,7 @@ Hooks 與 subagent 定義沒有標準。Agent Plugins 1.0.0 明文排除這兩�
 ### 範圍較小的問題
 
 1. MCP 設定的同步：add-mcp 或 rulesync。
-2. plugin 當分發管道：Codex、Copilot CLI、`agy` 都能讀或匯入 `.claude-plugin/` 格式。
+2. plugin 當分發管道：Codex、Copilot CLI、`agy` 都能讀或匯入 `.claude-plugin/` 格式。`05` §6.1 有一個同時提供 Claude 格式與 Agent Plugins 格式的實例。4 個工具的安裝都沒有實測。
 3. hooks 與 subagent 定義的同步：沒有標準。
 4. 要不要安裝 Copilot CLI 來做實測。目前關於它的結論全部來自文件。
 
