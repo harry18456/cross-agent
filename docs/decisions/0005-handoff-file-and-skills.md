@@ -23,7 +23,7 @@
 | 事實 | 來源 |
 |---|---|
 | Anthropic 與 OpenAI 對長任務的建議相同：狀態寫進 repo 內的檔案，不依賴對話紀錄 | `08` |
-| 真正的 session 轉移只存在 Claude Code 與 Codex 之間 | `08` |
+| 真正的 session 轉移只找到 Claude Code 與 Codex 之間的通道。沒有找到匯入 `agy` 或 Copilot CLI 的官方通道。第三方工具 `cass` 自稱能續接 `agy`，沒有驗證 | `08` §0 第 3 點、§B2 |
 | 對話紀錄的格式被官方標為不穩定 | README「Session 與互相呼叫」 |
 | 多 agent 工作區的交接，也是交出一段 prompt 或一個檔案路徑 | `14` §2 |
 | 四個工具都讀 `.agents/skills/`（Claude 經由 junction） | `0003` |

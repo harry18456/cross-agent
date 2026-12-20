@@ -374,8 +374,8 @@ Hooks 與 subagent 定義沒有標準。Agent Plugins 1.0.0 明文排除這兩�
 | A | 靠標準檔案，不裝工具 | 專案層指令、專案層 skills | `AGENTS.md`、`.agents/skills/` | 指令 4 個；skills 3 個 | 全域層沒有共用位置 | `05`、`06` 第 4 節 |
 | B | 單一來源，再產生或連結到各工具 | 全域指令、skills、MCP、hooks | 產生複本：rulesync、ai-rulez。建立連結：`skills` CLI、skillshare。MCP：add-mcp | rulesync 與 ai-rulez 涵蓋 4 個 | 多一個工具與一個來源目錄；工具之間會互相刪檔 | `06` |
 | C | repo 當知識庫 | 專案知識、決策、規格 | `docs/` 加上當地圖用的 `AGENTS.md`、ADR、spec-kit、OpenSpec | 4 個，不需要設定 | 沒有自動擷取；靠紀律與 CI 維護 | `07` Part B |
-| D | 共用記憶 server | 自動累積的記憶 | 4 個工具都有原生 hooks：Hindsight、agentmemory。靠 MCP：basic-memory、Serena | 2 個專案涵蓋 4 個 | LLM 費用、資料外送、污染會擴散、專案壽命短 | `07` Part A |
-| E | 交接與互相呼叫 | 進行中的任務換 agent | repo 內的交接檔；headless 指令；`codex-plugin-cc`；`continues`、`cass` | 交接檔與 headless 涵蓋 4 個；真正的 session 轉移只有 Claude Code 與 Codex 之間 | 交接檔靠紀律；轉換工具依賴不穩定的格式 | `08` |
+| D | 共用記憶 server | 自動累積的記憶 | 4 個工具都有原生 hooks：Hindsight、agentmemory。靠 MCP：basic-memory、Serena | 2 個專案涵蓋 4 個 | 多數有 LLM 費用與資料外送（改用本機模型可避免）；專案壽命短；污染會擴散是推論 | `07` Part A、§D7 |
+| E | 交接與互相呼叫 | 進行中的任務換 agent | repo 內的交接檔；headless 指令；`codex-plugin-cc`；`continues`、`cass` | 交接檔與 headless 涵蓋 4 個；真正的 session 轉移只找到 Claude Code 與 Codex 之間的通道 | 交接檔靠紀律；轉換工具依賴不穩定的格式 | `08` |
 | F | LLM 讀來源，寫成互相連結的 Markdown，再持續更新 | 專案知識、跨來源的整理 | OpenWiki、obsidian-wiki、SwarmVault、codebus | 為 4 個工具都寫安裝方式的有 OpenWiki、obsidian-wiki、SwarmVault。codebus 的一鍵註冊只有 Claude Code 與 Codex | 建置與更新花 token；內容會過時或出錯；自架的產生器有高分 CVE | `10`、`12` |
 | G | 把程式碼解析成圖或向量，經 MCP 查詢 | 找程式碼、看影響範圍 | codebase-memory-mcp、code-review-graph、graphify、GitNexus、Serena | 文件涵蓋 4 個的有 codebase-memory-mcp、code-review-graph、graphify、Serena（Antigravity 沒有區分 CLI 與 IDE） | 工具定義佔 context；stdio 是每個 client 一個 process；索引不受信任的 repo 有攻擊面 | `11` |
 | H | 知識留在雲端服務，agent 經遠端 MCP 讀寫 | 團隊文件、ticket、跨部門的知識 | Notion、Atlassian、Linear、Slack、GitHub；Augment、Unblocked、Supermemory | 4 個都有設定文件的只有 GitHub MCP server 與 ToolHive。Notion 接近 | agent 的權限等於連線帳號的權限；有 prompt injection 的公開案例；要訂閱或帳號 | `13` |
@@ -628,7 +628,7 @@ Hooks 與 subagent 定義沒有標準。Agent Plugins 1.0.0 明文排除這兩�
   - 4 個工具都能讀。
   - 品質取決於撰寫紀律。
 - 選項 B：session 轉換工具（Codex `/import`、`/codex:transfer`、`continues`）。
-  - 真正的 session 轉移只存在於 Claude Code 與 Codex 之間。
+  - 真正的 session 轉移只找到 Claude Code 與 Codex 之間的通道。沒有找到匯入 `agy` 或 Copilot CLI 的官方通道（`08` §0 第 3 點）。
   - 對話紀錄的格式被官方標為不穩定。
 - 相關事實：
   - headless 呼叫（`claude -p`、`agy -p`）在本機可用（實測）。
