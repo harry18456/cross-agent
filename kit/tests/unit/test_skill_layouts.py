@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from xa import fsutil
+from xa import doctor, fsutil
 from xa import project as project_mod
 
 from .helpers import (
@@ -25,6 +25,13 @@ from .helpers import (
 
 OK = "link: OK, .agents/skills -> .claude/skills"
 CREATED = f"link: created {fsutil.LINK_WORD} .agents/skills -> .claude/skills"
+
+
+@pytest.fixture(autouse=True)
+def bounded_ancestors(monkeypatch, tmp_path):
+    """Keep doctor's walk to the parent folders inside tmp_path."""
+    real = doctor.ancestors
+    monkeypatch.setattr(doctor, "ancestors", lambda path: [p for p in real(path) if fsutil.is_within(p, tmp_path)])
 
 
 def agents(p: Path) -> Path:
@@ -290,3 +297,32 @@ def test_doctor_accepts_a_line_for_the_link_or_for_all_of_claude(home, project, 
     write(project / ".gitignore", ".claude/\n")
     assert run_xa("init", project)[0] == 0
     assert "gitignore-ignores-skills" not in finding_codes(run_xa, project)
+
+
+# --- the three groups of files together ------------------------------------------------------
+
+
+@pytest.mark.parametrize("start", ["claude", "codex"])
+def test_a_project_with_the_files_of_one_tool_ends_up_complete(home, project, run_xa, start):
+    server = {"command": "npx", "args": ["-y", "fs-mcp"]}
+    if start == "claude":
+        write(project / "CLAUDE.md", "# Demo\n\nUse tabs.\n")
+        make_skill(claude(project), "demo")
+        write(project / ".mcp.json", json.dumps({"mcpServers": {"fs": server}}))
+    else:
+        write(project / "AGENTS.md", "# Demo\n\nUse tabs.\n")
+        make_skill(agents(project), "demo")
+        write(project / ".codex" / "config.toml", '[mcp_servers.fs]\ncommand = "npx"\nargs = ["-y", "fs-mcp"]\n')
+    assert run_xa("init", project)[0] == 0
+    before = tree_snapshot(project)
+    code, out, _ = run_xa("init", project)
+    assert code == 0 and tree_snapshot(project) == before
+    assert out.splitlines()[-1].startswith("MCP: run `xa mcp`")
+    assert run_xa("mcp", project)[0] == 0
+    # Nothing is left to do, and every tool finds the same three things.
+    assert finding_codes(run_xa, project) == {}
+    assert run_xa("init", project)[1].splitlines()[-1].startswith("Next: ")
+    assert "Use tabs." in (project / "AGENTS.md").read_text(encoding="utf-8")
+    assert sorted(os.listdir(agents(project))) == sorted(os.listdir(claude(project))) == ["demo", "handoff", "resume"]
+    for rel in (".mcp.json", ".agents/mcp_config.json"):
+        assert json.loads((project / rel).read_text(encoding="utf-8")) == {"mcpServers": {"fs": server}}

@@ -6,6 +6,14 @@ The kit layout under test:
     .agents/skills/<name>/SKILL.md    the skills
     .claude/skills -> .agents/skills  directory junction (Claude Code reads only .claude/skills)
     .gitignore                        /HANDOFF.md, .claude/skills
+
+And the layout `xa init` makes of a project that had only Claude Code's files (decision 0012):
+
+    AGENTS.md                         the old content of CLAUDE.md
+    CLAUDE.md                         the line @AGENTS.md
+    .claude/skills/<name>/SKILL.md    the project's own skill, and the two of xa
+    .agents/skills -> .claude/skills  directory junction
+    .gitignore                        /HANDOFF.md, .agents/skills
 """
 
 from __future__ import annotations
@@ -29,9 +37,30 @@ PROBE: <the full line from your project instructions that contains "Probe token"
 SKILLS: <which of the skills handoff and resume are available to you, comma-separated, or NONE>"""
 
 
+OWN_SKILL = "xa-e2e-greet"
+
+
 def _probe_sandbox(tag: str, probe: str) -> h.Sandbox:
     sb = h.new_sandbox(tag)
     h.install_kit(sb, agents_md=h.template_agents_md_with_probe(f"Probe token: {probe}."))
+    h.git_init(sb)
+    return sb
+
+
+def _claude_files_sandbox(tag: str, probe: str) -> h.Sandbox:
+    """A project that had only CLAUDE.md and .claude/skills/, after `xa init`."""
+    sb = h.new_sandbox(tag)
+    sb.write("CLAUDE.md", f"# Demo\n\nProbe token: {probe}.\n")
+    sb.write(f".claude/skills/{OWN_SKILL}/SKILL.md",
+             f"---\nname: {OWN_SKILL}\ndescription: Greets the user by name.\n---\n\nSay hello.\n")
+    home = h.new_sandbox(f"{tag}-home")  # xa keeps its backups there
+    try:
+        xa = h.run_xa("--home", str(home.root), "init", str(sb.root))
+    finally:
+        h.remove_tree(home.root)
+    assert xa.returncode == 0, xa.stdout + xa.stderr
+    assert sb.read("CLAUDE.md") == "@AGENTS.md\n" and probe in sb.read("AGENTS.md")
+    assert h.is_junction(sb.path(".agents/skills")) and not h.is_junction(sb.path(".claude/skills"))
     h.git_init(sb)
     return sb
 
@@ -60,35 +89,45 @@ def _deterministic_skill_listing(tool: str, sb: h.Sandbox, result: h.CallResult 
     raise ValueError(tool)
 
 
-@pytest.mark.parametrize("tool", ["claude", "codex", "agy"])
-def test_e1_e2_instruction_file_and_skills(tool: str) -> None:
-    probe = f"XA-E1-{secrets.token_hex(4).upper()}"
-    sb = _probe_sandbox(f"e1-{tool}", probe)
+def _check_what_the_tool_loads(tool: str, sb: h.Sandbox, probe: str, label: str, skills: tuple[str, ...]) -> None:
     try:
         if tool == "claude":
-            result = h.run_claude(sb, PROMPT, scenario="e1", label="probe", model="haiku",
+            result = h.run_claude(sb, PROMPT, scenario="e1", label=label, model="haiku",
                                   tools=["Skill"], allowed_tools=["Skill"], debug_file=True)
         elif tool == "codex":
-            result = h.run_codex(sb, PROMPT, scenario="e1", label="probe", sandbox_mode="read-only")
+            result = h.run_codex(sb, PROMPT, scenario="e1", label=label, sandbox_mode="read-only")
         else:
-            result = h.run_agy(sb, PROMPT, scenario="e1", label="probe", allow=[], output_format="json")
+            result = h.run_agy(sb, PROMPT, scenario="e1", label=label, allow=[], output_format="json")
         answer = h.final_text(result)
         seen_probe, seen_skills = _parse_answer(answer)
         listing = _deterministic_skill_listing(tool, sb, result)
-        listed = {name for name in h.SKILL_NAMES if re.search(rf"\b{name}\b", listing)}
+        listed = {name for name in skills if re.search(rf"\b{name}\b", listing)}
         memory = h.memory_files(h.claude_context(sb)) if tool == "claude" else None
         h.record({
-            "event": "e1_e2_result", "tool": tool, "probe": probe,
+            "event": "e1_e2_result", "tool": tool, "label": label, "probe": probe,
             "answer": answer[-500:], "probe_answered": probe in seen_probe,
             "skills_answered": sorted(seen_skills), "skills_listed": sorted(listed),
             "probe_in_listing": probe in listing, "claude_memory_files": memory,
         })
         assert result.exit_code == 0, result.stderr[-1000:]
         assert probe in seen_probe, f"{tool} did not quote the probe: {answer!r}"
-        assert listed == set(h.SKILL_NAMES), f"{tool} lists {listed}"
+        assert listed == set(skills), f"{tool} lists {listed}"
         assert seen_skills == set(h.SKILL_NAMES), f"{tool} answered skills {seen_skills}"
     finally:
         h.remove_sandbox(sb)
+
+
+@pytest.mark.parametrize("tool", ["claude", "codex", "agy"])
+def test_e1_e2_instruction_file_and_skills(tool: str) -> None:
+    probe = f"XA-E1-{secrets.token_hex(4).upper()}"
+    _check_what_the_tool_loads(tool, _probe_sandbox(f"e1-{tool}", probe), probe, "probe", h.SKILL_NAMES)
+
+
+@pytest.mark.parametrize("tool", ["claude", "codex", "agy"])
+def test_e1_e2_project_that_starts_with_claude_files(tool: str) -> None:
+    probe = f"XA-E1-{secrets.token_hex(4).upper()}"
+    sb = _claude_files_sandbox(f"e1-claude-files-{tool}", probe)
+    _check_what_the_tool_loads(tool, sb, probe, "claude-files", (*h.SKILL_NAMES, OWN_SKILL))
 
 
 def _git_status(sb: h.Sandbox) -> list[str]:

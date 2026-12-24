@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from xa import fsutil, mcp
+from xa import doctor, fsutil, mcp
 
 from .helpers import tree_snapshot, write
 from .test_mcp import AGY, BEGIN, CODEX_BLOCK, END, SERVERS
@@ -24,6 +24,13 @@ WEB_TOML = '[mcp_servers.web]\nurl = "https://mcp.example.com/mcp"\nhttp_headers
 WEB_AGY = {"serverUrl": "https://mcp.example.com/mcp", "headers": {"X-Team": "${TEAM}"}}
 OTHER = {"command": "other", "args": ["PRIVATE-ARG"]}
 STARTS_FROM = {"claude": ".mcp.json", "codex": ".codex/config.toml", "agy": ".agents/mcp_config.json"}
+
+
+@pytest.fixture(autouse=True)
+def bounded_ancestors(monkeypatch, tmp_path):
+    """Keep doctor's walk to the parent folders inside tmp_path."""
+    real = doctor.ancestors
+    monkeypatch.setattr(doctor, "ancestors", lambda path: [p for p in real(path) if fsutil.is_within(p, tmp_path)])
 
 
 def codex(p: Path) -> Path:
