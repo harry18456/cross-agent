@@ -114,6 +114,11 @@ uv run --project kit xa --help
 
 - 沒有 `CLAUDE.md` 也沒有 `AGENTS.md`，而 `GEMINI.md` 與 `.github/copilot-instructions.md` 只有一個有自己的內容：內容複製到 `AGENTS.md`，原檔不動。兩個都有就停下來。
 - 兩個檔是同一個檔（其中一個是連結）時，都不動。
+- `AGENTS.md` 和模板一樣，沒有人填過：當成沒有自己的內容。
+- 來源檔被 git 忽略（包含 `.git/info/exclude` 與全域的 excludes 檔），而 `AGENTS.md` 沒有：內容可能是私人的。xa 停下來，不複製，兩個檔都不動。三種做法選一個，再執行一次 `xa init`：
+  - 內容只給 Claude Code 看：在 `CLAUDE.md` 的開頭加一行 `@AGENTS.md`。
+  - 內容不進 git：把 `AGENTS.md` 也加進 `.gitignore`。
+  - 內容可以進 git：刪掉忽略來源檔的那條規則。
 - `AGENTS.md` 沒有提到 `HANDOFF.md` 時，在最後加上模板的兩條交接規則。
 - 管理的區塊：獨占一行的 `<!-- 名稱:START ... -->` 到 `<!-- 名稱:END -->`。
   - `BEGIN` 也可以。分隔可以是 `:`、`_`、`-` 或空格。不分大小寫。
@@ -300,7 +305,7 @@ codex exec -c 'projects={"<絕對路徑>"={trust_level="trusted"}}' \
 - `AGENTS.md` 的引用：行首的 `@path` 或 `@[...](...)`，以及程式碼以外、檔案確實存在的 `@path`，都是 warning。Claude Code 會展開它們，其他工具不會。`@~/` 開頭的路徑從 home 算起。`@` 後面是資料夾時不算。
 - `CLAUDE.md` 會不會擋住 `AGENTS.md`：
   - 專案自己的 `CLAUDE.md` 引用了 `@AGENTS.md`，或和 `AGENTS.md` 是同一個檔時，沒有問題。`AGENTS.md` 已經載入，所以 `.claude/CLAUDE.md`、`CLAUDE.local.md` 與上層資料夾的 `CLAUDE.md` 也不回報。引用的寫法見 `xa init` 的「指示檔」。
-  - 否則，這些檔都會讓 Claude Code 不讀 `AGENTS.md`，發 error（`claude-md-shadows-agents-md`）。`xa init` 能處理時，建議就是執行它。
+  - 否則，這些檔都會讓 Claude Code 不讀 `AGENTS.md`，發 error（`claude-md-shadows-agents-md`）。`xa init` 能處理時，建議就是執行它。`CLAUDE.md` 被 git 忽略時，建議是在它的開頭加一行 `@AGENTS.md`，不建議合併。
 - `AGENTS.md` 沒有提到 `HANDOFF.md` 時發 info（`agents-md-no-handoff-rules`）。`xa init` 會加上兩條交接規則。
 - 根目錄的檔名和 `AGENTS.md` 只差大小寫時（例如 `Agents.md`）發 warning（`agents-md-case`）：Windows 與 macOS 讀得到，Linux 讀不到，請改名。`.agents/skills/<名稱>/` 裡只差大小寫的 `SKILL.md` 也一樣（`skill-md-case`）。用 `os.listdir` 的名稱比對；兩種寫法同時存在時，請合併成一個。
 - skill 資料夾：兩個方向的連結都算正確（見 `xa link` 的表）。
@@ -530,7 +535,7 @@ xa 的設計對象是你自己的 repo，以及從可信來源 `git clone` 的 r
 - macOS。
 - Linux 上的 Python 3.11（實測的是 WSL 的 Python 3.12.3）。
 - Linux 上的 `agy`。
-- Linux 與 macOS 上，整個 `.agents/skills` 是 symlink 時，各工具能不能讀到 skill。Windows 的 junction 有實測（研究 `09` §4.1、`16`）。
+- `agy` 在 Linux、以及 macOS 上的所有工具，能不能讀到整個是 symlink 的 `.agents/skills`。Windows 的 junction（研究 `09` §4.1、`16`）與 Linux 的 Codex、Copilot CLI（研究 `23`）有實測。
 
 ### 其他
 

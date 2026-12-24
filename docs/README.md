@@ -20,6 +20,7 @@
 | 決定與原因 | [decisions/](decisions/README.md) |
 | 範圍：以專案層為主，全域層選用 | [decisions/0010](decisions/0010-project-layer-first.md) |
 | xa 可以用在哪些 repo，以及已知的問題 | [decisions/0011](decisions/0011-trust-boundary.md)、`kit/README.md` 的「限制」 |
+| 專案已經有 `CLAUDE.md` 等檔案時，從哪一個開始、不一致時怎麼辦 | [decisions/0012](decisions/0012-any-existing-file-as-start.md) |
 | 實作：`xa` 小工具、專案模板、`handoff` 與 `resume` skill | `../kit/` |
 | Copilot CLI 的本機實測 | [research/16](research/16-copilot-cli-local.md) |
 | rulesync 的隔離試用 | [research/17](research/17-rulesync-trial.md) |
