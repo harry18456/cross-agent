@@ -138,6 +138,17 @@ def one_file(project: Path) -> bool:
         return False
 
 
+def claude_reads_agents(project: Path) -> bool:
+    """The project's own CLAUDE.md is AGENTS.md, or imports it."""
+    if one_file(project):
+        return True
+    try:
+        claude = _read(project, CLAUDE)
+    except (OSError, XaError):
+        return False
+    return claude is not None and claude.parts.pointer
+
+
 # --- the plan ---------------------------------------------------------------------------
 
 

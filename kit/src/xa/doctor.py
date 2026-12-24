@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from xa import gitignore, homes, mcp, skills, sync
+from xa import gitignore, homes, instructions, mcp, skills, sync
 from xa import project as project_mod
 from xa.fsutil import (
     REMOVE_LINK_COMMAND,
@@ -76,7 +76,16 @@ def _show(path: Path, project: Path, home: Path) -> str:
 # --- project checks ------------------------------------------------------------------------
 
 
-def _check_agents_md(project: Path, home: Path, at_home: bool) -> list[Finding]:
+def _init_changes(project: Path) -> set[str]:
+    """The instruction files that xa init would write: none when it would stop."""
+    template = project_mod.default_template_dir().joinpath(instructions.AGENTS).read_bytes()
+    try:
+        return {change.rel for change in instructions.plan(project, template).changes}
+    except (OSError, XaError):
+        return set()
+
+
+def _check_agents_md(project: Path, home: Path, at_home: bool, init_changes: set[str]) -> list[Finding]:
     path = project / "AGENTS.md"
     if not path.is_file():
         return [
@@ -144,6 +153,17 @@ def _check_agents_md(project: Path, home: Path, at_home: bool) -> list[Finding]:
                     "Write the path without @, or put it in backticks.",
                 )
             )
+    if not at_home and instructions.HANDOFF not in text:
+        out.append(
+            Finding(
+                "info",
+                "agents-md-no-handoff-rules",
+                "AGENTS.md does not mention HANDOFF.md, so an agent may miss the notes that the last one left.",
+                "Run `xa init`: it adds the two handoff rules at the end."
+                if instructions.AGENTS in init_changes
+                else "Add a rule about it yourself: `xa init` does not change AGENTS.md here.",
+            )
+        )
     return out
 
 
@@ -155,12 +175,14 @@ def _is_user_claude_dir(folder: Path, home: Path) -> bool:
     return real is not None and same_path(folder, real)
 
 
-def _check_claude_md(project: Path, home: Path, claude: Path | None = None) -> list[Finding]:
+def _check_claude_md(project: Path, home: Path, claude: Path | None, init_changes: set[str]) -> list[Finding]:
     """CLAUDE.md files that stop Claude Code from reading AGENTS.md.
 
     claude: Claude Code's settings folder (UserDirs.claude). Its CLAUDE.md is the
     user-level file, like ~/.claude/CLAUDE.md, so it does not count.
     """
+    if instructions.claude_reads_agents(project):
+        return []  # AGENTS.md is loaded through it, whatever other CLAUDE.md files there are
     out = []
     for folder in ancestors(project):
         for rel in CLAUDE_FILES:
@@ -171,12 +193,17 @@ def _check_claude_md(project: Path, home: Path, claude: Path | None = None) -> l
                 _is_user_claude_dir(folder, home) or (claude is not None and same_folder(folder / ".claude", claude))
             ):
                 continue
+            fix = "Move its content into AGENTS.md (or .claude/rules/), then delete it."
+            if folder == project and rel == instructions.CLAUDE:
+                fix = f"Merge it into AGENTS.md, then make CLAUDE.md a single line: {instructions.POINTER}"
+                if rel in init_changes:
+                    fix = f"Run `xa init`: CLAUDE.md becomes the line {instructions.POINTER}, and its content is in AGENTS.md."
             out.append(
                 Finding(
                     "error",
                     "claude-md-shadows-agents-md",
                     f"{_show(path, project, home)} exists, so Claude Code does not read AGENTS.md.",
-                    "Move its content into AGENTS.md (or .claude/rules/), then delete it.",
+                    fix,
                 )
             )
     return out
@@ -505,11 +532,12 @@ def check_project(project: Path, home: Path, dirs: UserDirs | None = None) -> li
             )
         )
     at_home = conflict is not None
+    init_changes = set() if at_home else _init_changes(project)
     return [
         *findings,
-        *_check_agents_md(project, home, at_home),
+        *_check_agents_md(project, home, at_home, init_changes),
         *([] if at_home else spelling_findings("agents-md-case", project, "", "AGENTS.md", "the tools do not read it")),
-        *_check_claude_md(project, home, claude),
+        *_check_claude_md(project, home, claude, init_changes),
         *_check_other_instructions(project),
         *_check_skill_dirs(project, at_home),
         *_check_skills(project),

@@ -265,6 +265,10 @@ codex exec -c 'projects={"<絕對路徑>"={trust_level="trusted"}}' \
 - `--no-global` 只檢查專案，略過使用者層的檢查。
 - `AGENTS.md`：超過 24,000 bytes 是 error；超過 80 行是 warning。
 - `AGENTS.md` 的引用：行首的 `@path` 或 `@[...](...)`，以及程式碼以外、檔案確實存在的 `@path`，都是 warning。Claude Code 會展開它們，其他工具不會。`@~/` 開頭的路徑從 home 算起。`@` 後面是資料夾時不算。
+- `CLAUDE.md` 會不會擋住 `AGENTS.md`：
+  - 專案自己的 `CLAUDE.md` 引用了 `@AGENTS.md`，或和 `AGENTS.md` 是同一個檔時，沒有問題。`AGENTS.md` 已經載入，所以 `.claude/CLAUDE.md`、`CLAUDE.local.md` 與上層資料夾的 `CLAUDE.md` 也不回報。引用的寫法見 `xa init` 的「指示檔」。
+  - 否則，這些檔都會讓 Claude Code 不讀 `AGENTS.md`，發 error（`claude-md-shadows-agents-md`）。`xa init` 能處理時，建議就是執行它。
+- `AGENTS.md` 沒有提到 `HANDOFF.md` 時發 info（`agents-md-no-handoff-rules`）。`xa init` 會加上兩條交接規則。
 - 根目錄的檔名和 `AGENTS.md` 只差大小寫時（例如 `Agents.md`）發 warning（`agents-md-case`）：Windows 與 macOS 讀得到，Linux 讀不到，請改名。`.agents/skills/<名稱>/` 裡只差大小寫的 `SKILL.md` 也一樣（`skill-md-case`）。用 `os.listdir` 的名稱比對；兩種寫法同時存在時，請合併成一個。
 - skill 資料夾：兩個方向的連結都算正確（見 `xa link` 的表）。
   - 缺一邊時發 warning（`agents-skills-missing`、`claude-skills-missing`）。連結錯誤或失效時發 error（`claude-skills-link-wrong`、`agents-skills-link-broken` 等）。
