@@ -163,6 +163,15 @@ def test_claude_md_and_agents_md_as_one_file_are_fine(home, project, run_xa):
     assert run(run_xa, project, "--no-global") == (0, [])
 
 
+def test_a_symlink_that_git_wrote_as_text_gets_its_own_advice(home, project, run_xa):
+    # "make CLAUDE.md a single line" would break the link for everyone else.
+    good_project(project)
+    write(project / "CLAUDE.md", "AGENTS.md")
+    code, findings = run(run_xa, project, "--no-global")
+    assert code == 1 and codes(findings) == ["claude-md-shadows-agents-md"]
+    assert "core.symlinks" in findings[0]["fix"] and "single line" not in findings[0]["fix"]
+
+
 @pytest.mark.parametrize("agents_text", ["", "# Same\n"])
 def test_the_fix_is_xa_init_when_that_solves_it(home, project, run_xa, agents_text):
     good_project(project)

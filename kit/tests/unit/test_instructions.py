@@ -406,6 +406,19 @@ def test_a_claude_md_that_links_to_another_file_is_not_rewritten(home, project, 
     assert not (project / "AGENTS.md").exists()
 
 
+@pytest.mark.parametrize("other", ["Rules. See HANDOFF.md.\n", block() + "\n"])
+@pytest.mark.parametrize(("rel", "link"), [("CLAUDE.md", "AGENTS.md"), ("CLAUDE.md", "./AGENTS.md"), ("AGENTS.md", "CLAUDE.md")])
+def test_a_symlink_that_git_wrote_as_text_is_left_alone(home, project, run_xa, rel, link, other):
+    # core.symlinks=false, common on Windows: any other text there breaks the link for everyone else.
+    write(project / rel, link)
+    write(project / link, other)
+    code, out, _ = run_xa("init", project)
+    assert code == 1
+    assert text(project, rel) == link and text(project, link) == other
+    line = next(line for line in out.splitlines() if line.startswith("instructions: not done: "))
+    assert f"{rel} holds only the text {link}" in line and "core.symlinks" in line
+
+
 @pytest.mark.parametrize("rel", [".claude/CLAUDE.md", "CLAUDE.local.md"])
 def test_other_claude_files_are_not_converted(home, project, run_xa, rel):
     write(project / rel, "# Mine\n")

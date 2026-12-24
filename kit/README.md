@@ -122,6 +122,7 @@ uv run --project kit xa --help
 - 引用是 `@AGENTS.md` 或 `@./AGENTS.md`，後面接空白或換行。寫在 code span、code block、HTML 註解或管理的區塊裡的不算。
 - 先寫 `AGENTS.md`，再寫 `CLAUDE.md`，覆寫前先備份。中間失敗時內容不會遺失，再執行一次就會完成。
 - 有一個檔不能改時，兩個檔都不動，並說明原因。例如不是 UTF-8、唯讀、有其他硬連結，或 `CLAUDE.md` 是指向另一個檔的 symlink。
+- 內容只有另一個檔名（`AGENTS.md` 或 `CLAUDE.md`）的檔，也讓兩個檔都不動。git 沒有開啟 symlink 支援時（Windows 常見），會把 symlink 寫成這種文字檔。改了它，隊友的 symlink 會壞掉。
 - 只印出行數與區塊名稱，不印檔案內容。
 - `.claude/CLAUDE.md` 與 `CLAUDE.local.md` 不轉換。`doctor` 會回報。
 

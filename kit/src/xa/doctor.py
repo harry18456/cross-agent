@@ -195,7 +195,9 @@ def _check_claude_md(project: Path, home: Path, claude: Path | None, init_change
                 continue
             fix = "Move its content into AGENTS.md (or .claude/rules/), then delete it."
             if folder == project and rel == instructions.CLAUDE:
-                fix = f"Merge it into AGENTS.md, then make CLAUDE.md a single line: {instructions.POINTER}"
+                fix = instructions.link_as_text(rel, decode_for_display(path.read_bytes())) or (
+                    f"Merge it into AGENTS.md, then make CLAUDE.md a single line: {instructions.POINTER}"
+                )
                 if rel in init_changes:
                     fix = f"Run `xa init`: CLAUDE.md becomes the line {instructions.POINTER}, and its content is in AGENTS.md."
             out.append(

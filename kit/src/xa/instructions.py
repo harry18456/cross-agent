@@ -138,6 +138,17 @@ def one_file(project: Path) -> bool:
         return False
 
 
+def link_as_text(rel: str, text: str) -> str | None:
+    """Why xa leaves rel (CLAUDE.md or AGENTS.md) alone when it holds only the name of the other one."""
+    if text.strip().removeprefix("./") not in (AGENTS, CLAUDE):
+        return None
+    return (
+        f"{rel} holds only the text {text.strip()}. Git writes a symlink like that when core.symlinks is off, and any "
+        f"other text there breaks the link for everyone else. Turn core.symlinks on and check the file out again; "
+        f"if it is no symlink in git, replace it yourself"
+    )
+
+
 def claude_reads_agents(project: Path) -> bool:
     """The project's own CLAUDE.md is AGENTS.md, or imports it."""
     if one_file(project):
@@ -239,6 +250,10 @@ def plan(project: Path, template: bytes) -> Plan:
     if one_file(project):
         return Plan([], [f"{CLAUDE} and {AGENTS} (one file)"])
     agents, claude = _read(project, AGENTS), _read(project, CLAUDE)
+    for file in (claude, agents):
+        problem = link_as_text(file.rel, file.doc.text) if file is not None else None
+        if problem is not None:
+            raise XaError(problem)
     section = handoff_section(template.decode("utf-8"))
     if claude is None:
         source = _other_source(project) if agents is None else None
