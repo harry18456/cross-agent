@@ -455,7 +455,7 @@ def test_literal_values_of_an_ignored_file_stay_out_of_git(home, project, tmp_pa
     assert code == (2 if missing else 0)
     assert "s3cret-1" not in out + err
     if missing:
-        assert "git ignores .codex/config.toml" in err
+        assert "git ignores .codex/config.toml" in err and "into .mcp.json and from there into" in err
         assert [line.strip() for line in err.splitlines()[1:]] == missing
         assert tree_snapshot(tmp_path) == before
 
@@ -516,7 +516,8 @@ def test_doctor_names_servers_without_a_mcp_json(home, project, run_xa):
     write_servers(agy(project), fs=FS, web=WEB_AGY)
     (finding,) = found()
     assert (finding["level"], finding["code"]) == ("info", "mcp-json-missing")
-    assert "fs, web" in finding["message"] and "Run `xa mcp`" in finding["fix"]
+    assert finding["message"].endswith("Claude Code and Copilot CLI do not have these MCP servers: fs, web")
+    assert "Run `xa mcp`" in finding["fix"]
     run_xa("mcp", project)
     assert found() == []
 

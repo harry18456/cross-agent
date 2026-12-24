@@ -434,7 +434,7 @@ def _check_gitignore(project: Path, private: list[str]) -> None:
     if private:
         why = (
             f"git ignores {' and '.join(private)}, so the env and headers values in it may be secrets, and xa "
-            f"copies them into {SOURCE_NAME}, {OUTPUT_NAMES}"
+            f"copies them into {SOURCE_NAME} and from there into the files of the other tools"
         )
     else:
         why = (

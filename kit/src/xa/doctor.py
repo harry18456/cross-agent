@@ -78,8 +78,8 @@ def _show(path: Path, project: Path, home: Path) -> str:
 
 def _init_changes(project: Path) -> set[str]:
     """The instruction files that xa init would write: none when it would stop."""
-    template = project_mod.default_template_dir().joinpath(instructions.AGENTS).read_bytes()
     try:
+        template = project_mod.default_template_dir().joinpath(instructions.AGENTS).read_bytes()
         return {change.rel for change in instructions.plan(project, template).changes}
     except (OSError, XaError):
         return set()
@@ -516,7 +516,7 @@ def _check_mcp(project: Path, at_home: bool) -> list[Finding]:
         names = mcp.servers_without_source(project)
         if at_home or not names:  # at home these are the user's own settings
             return []
-        message = f"there is no .mcp.json, and these MCP servers are only in {mcp.OUTPUT_NAMES}: {', '.join(names)}"
+        message = f"no .mcp.json, so Claude Code and Copilot CLI do not have these MCP servers: {', '.join(names)}"
         return [Finding("info", "mcp-json-missing", message, "Run `xa mcp` to give them to every tool.")]
     return [
         Finding("warning", "mcp-out-of-date", f"xa mcp --check fails: {problem}", "Run `xa mcp`.")

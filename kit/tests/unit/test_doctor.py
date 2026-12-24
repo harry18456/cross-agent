@@ -219,6 +219,15 @@ def test_the_handoff_rules_are_added_by_hand_where_xa_init_leaves_the_file_alone
     assert "Run `xa init`" not in findings[0]["fix"]
 
 
+def test_an_install_without_its_templates_still_gets_the_findings(home, project, run_xa, monkeypatch, tmp_path):
+    good_project(project)
+    write(project / "CLAUDE.md", "# Rules\n")
+    monkeypatch.setattr("xa.project.default_template_dir", lambda: tmp_path / "not there")
+    code, findings = run(run_xa, project, "--no-global")
+    assert code == 1 and codes(findings) == ["claude-md-shadows-agents-md"]
+    assert "xa init" not in findings[0]["fix"]
+
+
 @pytest.mark.parametrize(
     "rel, code_name",
     [
