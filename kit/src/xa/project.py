@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from importlib.resources.abc import Traversable
 from pathlib import Path
 
-from xa import gitignore
+from xa import gitignore, instructions
 from xa.fsutil import (
     LINK_WORD,
     REMOVE_LINK_COMMAND,
@@ -538,6 +538,31 @@ def _init_gitignore(home: Path, project: Path, scope: Scope, dry_run: bool) -> b
     return True
 
 
+def _init_instructions(home: Path, scope: Scope, project: Path, template: bytes, dry_run: bool) -> tuple[bool, int, int]:
+    """AGENTS.md and CLAUDE.md (see instructions.plan). Returns (done, files created, files left alone)."""
+    created = 0
+    try:
+        plan = instructions.plan(project, template)
+    except (OSError, XaError) as exc:
+        say(f"instructions: not done: {exc}", *(f"  {line}" for line in getattr(exc, "details", [])))
+        return False, 0, 0
+    for change in plan.changes:
+        path, saved = project / change.rel, None
+        new = not os.path.lexists(path)
+        if not dry_run:
+            try:
+                saved = scope.write(path, change.data)
+            except (OSError, XaError) as exc:
+                say(f"instructions: failed: could not write {change.rel}: {exc}")
+                return False, created, 0
+        created += new
+        verb = ("would create" if new else "would change") if dry_run else ("created" if new else "changed")
+        note = f" (backup: {home_display(saved, home)})" if saved else ""
+        say(f"{verb} {change.rel}{': ' if change.what else ''}{change.what}{note}")
+    say(*(f"skipped {text}" for text in plan.left))
+    return True, created, len(plan.left)
+
+
 def run_init(
     home: Path,
     project: Path,
@@ -550,16 +575,19 @@ def run_init(
         raise XaError(f"{project.as_posix()} is not a folder")
     refuse_home_project(project, home, "init", dirs.claude if dirs else None)
     templates = template_dir if template_dir is not None else default_template_dir()
-    if not templates.is_dir():
+    agents_template = templates.joinpath(instructions.AGENTS)
+    if not agents_template.is_file():
         raise XaError("the project templates are missing from this xa install")
     scope = Scope.for_project(project, Backup(home))
     verb = "would create" if dry_run else "created"
 
-    # 1. Templates: check every destination before writing anything.
+    # 1. The skills: check every destination before writing anything.
     to_create: list[tuple[Path, Traversable]] = []
     skipped: list[Path] = []
     for parts, item in _iter_templates(templates):
         dest = scope.check(project.joinpath(*parts))
+        if parts == (instructions.AGENTS,):
+            continue  # step 2
         if os.path.lexists(dest):
             skipped.append(dest)
         else:
@@ -576,17 +604,21 @@ def run_init(
         say(f"{verb} {rel_display(dest, project)}")
     say(*(f"skipped {rel_display(dest, project)} (already exists)" for dest in skipped))
 
-    # 2. .gitignore entries.
-    ok = _init_gitignore(home, project, scope, dry_run)
+    # 2. AGENTS.md and CLAUDE.md.
+    ok, created, left = _init_instructions(home, scope, project, agents_template.read_bytes(), dry_run)
 
-    # 3. Skills link.
+    # 3. .gitignore entries.
+    ok = _init_gitignore(home, project, scope, dry_run) and ok
+
+    # 4. Skills link.
     try:
         _link(home, project, migrate=False, dry_run=dry_run)
     except XaError as exc:
         ok = False
         say(f"link: {'not done' if exc.exit_code == 2 else 'failed'}: {exc.oneline()}")
 
-    # 4. Summary.
-    say(f"init: {len(to_create)} file(s) {'to create' if dry_run else 'created'}, {len(skipped)} skipped.")
+    # 5. Summary.
+    created += len(to_create)
+    say(f"init: {created} file(s) {'to create' if dry_run else 'created'}, {len(skipped) + left} skipped.")
     say("Next: run `xa doctor` to check the setup.")
     return 0 if ok else 1

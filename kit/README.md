@@ -79,20 +79,50 @@ uv run --project kit xa --help
 
 ### `xa init [PATH]`
 
-建立共用的專案結構。PATH 預設是目前目錄。
+建立共用的專案結構。PATH 預設是目前目錄。專案已經有的檔案就是起點，xa 補上缺的那一邊（決策 `0012`）。
 
-1. 複製模板到 PATH：`AGENTS.md` 與 `.agents/skills/` 底下的 `handoff`、`resume`。已存在的檔一律跳過，並列出來。
-2. 確保 repo 的 `.gitignore` 忽略 `HANDOFF.md` 與 `.claude/skills`。還沒忽略的，才補上 `/HANDOFF.md` 或 `.claude/skills`。
+1. 複製模板的兩個 skill 到 `.agents/skills/`：`handoff` 與 `resume`。已存在的檔一律跳過，並列出來。
+2. 整理指示檔 `AGENTS.md` 與 `CLAUDE.md`。見下面的「指示檔」。
+3. 確保 repo 的 `.gitignore` 忽略 `HANDOFF.md` 與 `.claude/skills`。還沒忽略的，才補上 `/HANDOFF.md` 或 `.claude/skills`。
    - 只寫在 `.git/info/exclude` 或全域 excludes 檔的規則不算，因為隊友的 clone 沒有它們。
    - 明確的 `!` 規則（例如 `!HANDOFF.md`、`!/HANDOFF.md`、`!.claude/skills/`）不補，但印出 warning：規則在哪個檔的第幾行、`git add -A` 會把交接內容或 skill 副本提交進去，以及修法（在那一行後面加上 `/HANDOFF.md` 或 `.claude/skills`）。
    - 其他 `!` 規則不是針對這個路徑的決定，例如 allowlist 型的 `*`、`!*/`、`!*.md`，或寫上層資料夾的 `!.claude/`。這時照「沒有忽略」處理，在檔尾補上 xa 的行。git 以最後一條規則為準，所以補上的行會生效（實測，Git for Windows 2.45.1）。
    - 第一次執行就做出最後的決定：連結建立前後的判斷相同。第二次執行不再改 `.gitignore`，`--dry-run` 的預測和實際執行一致。
    - 判斷方式見「git 是否忽略」。
-3. 執行 `xa link`。
-4. 印出摘要。接著請執行 `xa doctor`。
+4. 執行 `xa link`。
+5. 印出摘要。接著請執行 `xa doctor`。
+
+指示檔、`.gitignore` 或連結這三步，有一步停下來時，其他步驟照常做，結束代碼是 1。
 
 交接檔是 repo 根目錄的 `HANDOFF.md`。Codex 的沙盒不能寫 `.agents/`。
 舊的 `.agents/HANDOFF.md` 行不會被移除；`doctor` 會提醒。
+
+#### 指示檔
+
+只看專案根目錄。「自己的內容」不含空白行、`@AGENTS.md` 那一行，以及其他工具管理的區塊。
+
+| `CLAUDE.md` 自己的內容 | `AGENTS.md` 自己的內容 | `xa init` 怎麼做 |
+|---|---|---|
+| 沒有這個檔 | 沒有這個檔 | 用模板建立 `AGENTS.md` |
+| 沒有這個檔 | 有這個檔 | 不建立 `CLAUDE.md`。Claude Code 會直接讀 `AGENTS.md` |
+| 有 | 沒有這個檔，或沒有自己的內容 | 內容搬到 `AGENTS.md`。`CLAUDE.md` 改成一行 `@AGENTS.md`，加上它原本的管理區塊 |
+| 有，和 `AGENTS.md` 相同 | 有 | `CLAUDE.md` 改成一行 `@AGENTS.md`，加上它原本的管理區塊 |
+| 沒有自己的內容 | 任何情況 | `CLAUDE.md` 的第一行是 `@AGENTS.md`，下面是它原本的管理區塊。沒有 `AGENTS.md` 時用模板建立 |
+| 已經引用 `@AGENTS.md` | 任何情況 | `CLAUDE.md` 不動。它其餘的內容只給 Claude Code 看 |
+| 有，而且不同 | 有 | 停下來，兩個檔都不動。印出兩邊的行數，以及一句可以貼給 agent 的合併指示 |
+
+- 沒有 `CLAUDE.md` 也沒有 `AGENTS.md`，而 `GEMINI.md` 與 `.github/copilot-instructions.md` 只有一個有自己的內容：內容複製到 `AGENTS.md`，原檔不動。兩個都有就停下來。
+- 兩個檔是同一個檔（其中一個是連結）時，都不動。
+- `AGENTS.md` 沒有提到 `HANDOFF.md` 時，在最後加上模板的兩條交接規則。
+- 管理的區塊：獨占一行的 `<!-- 名稱:START ... -->` 到 `<!-- 名稱:END -->`。
+  - `BEGIN` 也可以。分隔可以是 `:`、`_`、`-` 或空格。不分大小寫。
+  - 寫在 code block 裡的，或沒有成對的標記，都當成一般文字。
+  - 區塊留在原來的檔，內容不改。
+- 引用是 `@AGENTS.md` 或 `@./AGENTS.md`，後面接空白或換行。寫在 code span、code block、HTML 註解或管理的區塊裡的不算。
+- 先寫 `AGENTS.md`，再寫 `CLAUDE.md`，覆寫前先備份。中間失敗時內容不會遺失，再執行一次就會完成。
+- 有一個檔不能改時，兩個檔都不動，並說明原因。例如不是 UTF-8、唯讀、有其他硬連結，或 `CLAUDE.md` 是指向另一個檔的 symlink。
+- 只印出行數與區塊名稱，不印檔案內容。
+- `.claude/CLAUDE.md` 與 `CLAUDE.local.md` 不轉換。`doctor` 會回報。
 
 ### 專案指令不在 home 執行
 
