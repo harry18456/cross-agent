@@ -57,7 +57,7 @@ def codes(data: dict | list) -> list[str]:
 
 
 def good_project(project: Path) -> Path:
-    write(project / "AGENTS.md", "# Rules\n\nBe kind.\n")
+    write(project / "AGENTS.md", "# Rules\n\nBe kind. Leave notes in HANDOFF.md.\n")
     make_skill(project / ".agents" / "skills", "demo")
     make_link(project / ".claude" / "skills", project / ".agents" / "skills")
     write(project / ".gitignore", GITIGNORE)

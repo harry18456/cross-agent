@@ -79,20 +79,57 @@ uv run --project kit xa --help
 
 ### `xa init [PATH]`
 
-建立共用的專案結構。PATH 預設是目前目錄。
+建立共用的專案結構。PATH 預設是目前目錄。專案已經有的檔案就是起點，xa 補上缺的那一邊（決策 `0012`）。
 
-1. 複製模板到 PATH：`AGENTS.md` 與 `.agents/skills/` 底下的 `handoff`、`resume`。已存在的檔一律跳過，並列出來。
-2. 確保 repo 的 `.gitignore` 忽略 `HANDOFF.md` 與 `.claude/skills`。還沒忽略的，才補上 `/HANDOFF.md` 或 `.claude/skills`。
+1. 複製模板的兩個 skill（`handoff` 與 `resume`）到放 skill 的資料夾。哪一個是放 skill 的資料夾，見 `xa link` 的表；兩個都是時各放一份。已存在的檔一律跳過，並列出來。
+2. 整理指示檔 `AGENTS.md` 與 `CLAUDE.md`。見下面的「指示檔」。
+3. 確保 repo 的 `.gitignore` 忽略 `HANDOFF.md`，以及做成連結的那個 skill 資料夾（`.claude/skills` 或 `.agents/skills`）。還沒忽略的，才補上那一行。放實體檔案的資料夾不會加進去。
    - 只寫在 `.git/info/exclude` 或全域 excludes 檔的規則不算，因為隊友的 clone 沒有它們。
-   - 明確的 `!` 規則（例如 `!HANDOFF.md`、`!/HANDOFF.md`、`!.claude/skills/`）不補，但印出 warning：規則在哪個檔的第幾行、`git add -A` 會把交接內容或 skill 副本提交進去，以及修法（在那一行後面加上 `/HANDOFF.md` 或 `.claude/skills`）。
+   - 明確的 `!` 規則（例如 `!HANDOFF.md`、`!/HANDOFF.md`、`!.claude/skills/`）不補，但印出 warning：規則在哪個檔的第幾行、`git add -A` 會把交接內容或 skill 副本提交進去，以及修法（在那一行後面加上該有的那一行）。
    - 其他 `!` 規則不是針對這個路徑的決定，例如 allowlist 型的 `*`、`!*/`、`!*.md`，或寫上層資料夾的 `!.claude/`。這時照「沒有忽略」處理，在檔尾補上 xa 的行。git 以最後一條規則為準，所以補上的行會生效（實測，Git for Windows 2.45.1）。
    - 第一次執行就做出最後的決定：連結建立前後的判斷相同。第二次執行不再改 `.gitignore`，`--dry-run` 的預測和實際執行一致。
    - 判斷方式見「git 是否忽略」。
-3. 執行 `xa link`。
-4. 印出摘要。接著請執行 `xa doctor`。
+4. 執行 `xa link`。
+5. 印出摘要。接著請執行 `xa doctor`。
+   - 專案有 MCP server，而且 `xa mcp` 有事要做時，最後多印一行提醒。`xa init` 不執行 `xa mcp`。
+
+指示檔、`.gitignore` 或連結這三步，有一步停下來時，其他步驟照常做，結束代碼是 1。
 
 交接檔是 repo 根目錄的 `HANDOFF.md`。Codex 的沙盒不能寫 `.agents/`。
 舊的 `.agents/HANDOFF.md` 行不會被移除；`doctor` 會提醒。
+
+#### 指示檔
+
+只看專案根目錄。「自己的內容」不含空白行、`@AGENTS.md` 那一行，以及其他工具管理的區塊。
+
+| `CLAUDE.md` 自己的內容 | `AGENTS.md` 自己的內容 | `xa init` 怎麼做 |
+|---|---|---|
+| 沒有這個檔 | 沒有這個檔 | 用模板建立 `AGENTS.md` |
+| 沒有這個檔 | 有這個檔 | 不建立 `CLAUDE.md`。Claude Code 會直接讀 `AGENTS.md` |
+| 有 | 沒有這個檔，或沒有自己的內容 | 內容搬到 `AGENTS.md`。`CLAUDE.md` 改成一行 `@AGENTS.md`，加上它原本的管理區塊 |
+| 有，和 `AGENTS.md` 相同 | 有 | `CLAUDE.md` 改成一行 `@AGENTS.md`，加上它原本的管理區塊 |
+| 沒有自己的內容 | 任何情況 | `CLAUDE.md` 的第一行是 `@AGENTS.md`，下面是它原本的管理區塊。沒有 `AGENTS.md` 時用模板建立 |
+| 已經引用 `@AGENTS.md` | 任何情況 | `CLAUDE.md` 不動。它其餘的內容只給 Claude Code 看 |
+| 有，而且不同 | 有 | 停下來，兩個檔都不動。印出兩邊的行數，以及一句可以貼給 agent 的合併指示 |
+
+- 沒有 `CLAUDE.md` 也沒有 `AGENTS.md`，而 `GEMINI.md` 與 `.github/copilot-instructions.md` 只有一個有自己的內容：內容複製到 `AGENTS.md`，原檔不動。兩個都有就停下來。
+- 兩個檔是同一個檔（其中一個是連結）時，都不動。
+- `AGENTS.md` 和模板一樣，沒有人填過：當成沒有自己的內容。
+- 來源檔被 git 忽略（包含 `.git/info/exclude` 與全域的 excludes 檔），而 `AGENTS.md` 沒有：內容可能是私人的。xa 停下來，不複製，兩個檔都不動。三種做法選一個，再執行一次 `xa init`：
+  - 內容只給 Claude Code 看：在 `CLAUDE.md` 的開頭加一行 `@AGENTS.md`。
+  - 內容不進 git：把 `AGENTS.md` 也加進 `.gitignore`。
+  - 內容可以進 git：刪掉忽略來源檔的那條規則。
+- `AGENTS.md` 沒有提到 `HANDOFF.md` 時，在最後加上模板的兩條交接規則。
+- 管理的區塊：獨占一行的 `<!-- 名稱:START ... -->` 到 `<!-- 名稱:END -->`。
+  - `BEGIN` 也可以。分隔可以是 `:`、`_`、`-` 或空格。不分大小寫。
+  - 寫在 code block 裡的，或沒有成對的標記，都當成一般文字。
+  - 區塊留在原來的檔，內容不改。
+- 引用是 `@AGENTS.md` 或 `@./AGENTS.md`，後面接空白或換行。寫在 code span、code block、HTML 註解或管理的區塊裡的不算。
+- 先寫 `AGENTS.md`，再寫 `CLAUDE.md`，覆寫前先備份。中間失敗時內容不會遺失，再執行一次就會完成。
+- 有一個檔不能改時，兩個檔都不動，並說明原因。例如不是 UTF-8、唯讀、有其他硬連結，或 `CLAUDE.md` 是指向另一個檔的 symlink。
+- 內容只有另一個檔名（`AGENTS.md` 或 `CLAUDE.md`）的檔，也讓兩個檔都不動。git 沒有開啟 symlink 支援時（Windows 常見），會把 symlink 寫成這種文字檔。改了它，隊友的 symlink 會壞掉。
+- 只印出行數與區塊名稱，不印檔案內容。
+- `.claude/CLAUDE.md` 與 `CLAUDE.local.md` 不轉換。`doctor` 會回報。
 
 ### 專案指令不在 home 執行
 
@@ -108,17 +145,27 @@ uv run --project kit xa --help
 
 ### `xa link [PATH] [--migrate]`
 
-讓 Claude Code 看到 `.agents/skills`。
+讓四個工具看到同一份 skill。Claude Code 只讀 `.claude/skills`，其他三個工具讀 `.agents/skills`。所以一個是實體資料夾，另一個是指向它的連結。哪一個是實體，看專案裡已經有什麼：
 
-- 建立 `.agents/skills`。
-- 把 `.claude/skills` 做成指向 `.agents/skills` 的連結：Windows 是 junction，其他系統是 symlink。
-  - Linux 與 macOS 的 symlink 存相對路徑（`../.agents/skills`），專案搬移或改名後仍然有效。規則見「連結的寫法」。
+| 專案裡有什麼 | `xa link` 怎麼做 | `.gitignore` 該忽略的 |
+|---|---|---|
+| 只有 `.agents/skills/`，或兩個都沒有 | `.claude/skills` 做成連結，指向 `.agents/skills` | `.claude/skills` |
+| 只有 `.claude/skills/` | `.agents/skills` 做成連結，指向 `.claude/skills`。不搬檔案 | `.agents/skills` |
+| 兩個都是有內容的資料夾 | 都不動，結束代碼是 0。印出數量，再列出只在一邊的 skill 與內容不同的 skill | 都不忽略 |
+
+- 空的資料夾當成沒有。
+- 兩個資料夾都有內容時，同名但內容不同可能是正常的：有些工具替每個 agent 產生不同的版本。要集中到 `.agents/skills/` 時，先合併不同的 skill，再執行 `xa link --migrate`。
+- `.gitignore` 由 `xa init` 補，`xa link` 不改它。clone 之後要執行一次 `xa link`，因為連結不在 git 裡。
+- 連結在 Windows 是 junction，其他系統是 symlink。
+  - Linux 與 macOS 的 symlink 存相對路徑（例如 `../.agents/skills`），專案搬移或改名後仍然有效。規則見「連結的寫法」。
   - 已經正確的連結（相對或絕對）不會重建。
-- `.claude/skills` 是失效的連結、而且記錄的目標以 `.agents/skills` 結尾時（通常是專案搬移或改名後留下的 junction），移除它並建立正確的連結，印出舊連結指向哪裡。不需要備份：連結裡沒有內容。其他錯誤或失效的連結仍然拒絕。
+- 該做成連結的那一邊是失效的連結、而且記錄的目標以另一邊的路徑結尾時（通常是專案搬移或改名後留下的 junction），移除它並建立正確的連結，印出舊連結指向哪裡。不需要備份：連結裡沒有內容。其他錯誤或失效的連結仍然拒絕。
 - 錯誤訊息裡移除連結的指令依系統而定：Windows 是 `rmdir`，Linux 與 macOS 是 `unlink`（`rmdir` 不能移除 symlink）。
 - `link` 與 `doctor` 用同樣的方式顯示錯誤連結的目標：在專案內是相對路徑，在專案外是絕對路徑。
 - `.claude` 與 `.agents` 是同一個資料夾，或一個在另一個裡面時，拒絕。
-- `.claude/skills` 是有內容的真目錄時，需要加 `--migrate`。
+- `--migrate`：把 `.claude/skills/` 的 skill 搬到 `.agents/skills/`，再把 `.claude/skills` 做成連結。只在你要集中到 `.agents/skills/` 時才需要。
+  - `.agents/skills` 已經是指向 `.claude/skills` 的連結時，先移除那個連結。
+  - `.gitignore` 有 `.agents/skills` 那一行時，搬完後刪掉它，再執行 `xa init` 補上 `.claude/skills`。`xa doctor` 會提醒。
 - `--migrate` 先檢查全部。有同名但內容不同的 skill、散落的檔案，或要跨磁碟搬移，就整個中止，不改任何東西。
 - 搬移用 rename，不會「先複製再刪除」。每完成一步就印出來。
 - 和 `.agents/skills` 內容相同的 skill，會隨 `.claude/skills` 一起 rename 進備份。
@@ -136,15 +183,42 @@ uv run --project kit xa --help
 - 建立連結失敗時，把移出去的 `.claude/skills` 搬回原位。搬回也失敗時，訊息說明內容在哪裡、兩個失敗原因，以及怎麼手動還原。
 - 還沒改任何東西就失敗時（例如移進備份失敗），exit 2。
 
-### `xa mcp [PATH] [--check] [--prune] [--show-secrets]`
+### `xa mcp [PATH] [--from claude|codex|agy] [--check] [--prune] [--show-secrets]`
 
-從專案的 `.mcp.json` 產生其他工具的 MCP 設定：
+讓四個工具用同樣的專案 MCP server。`.mcp.json` 是來源，Claude Code 與 Copilot CLI 直接讀它。xa 從它產生另外兩個檔：
 
 - Codex：`.codex/config.toml` 內兩個 `xa:mcp` 標記之間的區塊。專案要被 trusted，Codex 才會讀。
 - `agy`：`.agents/mcp_config.json`，整份由 xa 產生。
 - SSE server 會略過。值裡有 `${` 時會提醒，因為各工具展開環境變數的方式不同。
 
-Claude Code 與 Copilot CLI 直接讀 `.mcp.json`。
+三個檔的 server 不一致時（決策 `0012`）：
+
+| 情況 | `xa mcp` 怎麼做 |
+|---|---|
+| 沒有 `.mcp.json`，Codex 或 `agy` 的檔有 server | 把兩個檔的 server 合起來，建立 `.mcp.json`，再照常產生其他檔 |
+| 沒有 `.mcp.json`，兩個檔有同名但定義不同的 server | 停下來。用 `--from codex` 或 `--from agy` 選 |
+| `agy` 的檔有 `.mcp.json` 沒有的 server | 停下來。它可能是新加的，也可能剛從 `.mcp.json` 刪掉。`--from agy` 把它加進 `.mcp.json`，`--prune` 把它從 `agy` 的檔刪掉 |
+| `agy` 的檔有同名但定義不同的 server | xa 同步過這個專案時，以 `.mcp.json` 為準。沒有同步過時停下來，用 `--from` 選 |
+| Codex 手寫的表有 `.mcp.json` 沒有的 server | 不動，印一行提醒。`--from codex` 把它加進 `.mcp.json` |
+| Codex 手寫的表和 `.mcp.json` 的定義相同 | 保留手寫的表，包含 Codex 專用的欄位。xa 的區塊不重複寫 |
+| Codex 手寫的表和 `.mcp.json` 的定義不同 | codex 目標被拒絕，結束代碼是 1，`agy` 的檔照常寫。執行 `xa mcp --from codex`，或手動刪除那個表 |
+
+- 停下來：什麼都不寫，exit 2，列出可以選的指令。
+- 同步過：`.codex/config.toml` 裡有 xa 的標記。所以沒有 server 要寫時，xa 也會寫入空的區塊。
+- 定義：`command`、`args`、`env`、`url`、`headers`。只比較這些欄位，空的值當成沒有。
+- 要移除全部的 server：把 `.mcp.json` 改成 `{"mcpServers": {}}`，再執行 `xa mcp --prune`。只刪掉 `.mcp.json` 的話，xa 會從另外兩個檔重建它。
+
+`--from` 指定以哪一個檔為準：
+
+- `--from codex` 與 `--from agy`：把那個檔的 server 加進 `.mcp.json`。同名但定義不同時，換掉整個條目。不刪除其他 server。
+  - 遠端 server 寫成 `"type": "http"`。沒有它，Claude Code 會報錯。
+  - `.mcp.json` 放不下的欄位不轉換，並印出 `not converted: <欄位>`。例如 Codex 的 `startup_timeout_sec`。
+  - 停用的 server（Codex 的 `enabled = false`、`agy` 的 `"disabled": true`）不加入，印一行說明。
+- `--from claude`：`.mcp.json` 不變。`agy` 的檔有同名但定義不同的 server 時，照 `.mcp.json` 重寫。
+- 不能和 `--check` 一起用。加 `--dry-run` 時，也印出 `.mcp.json` 的 diff。
+- `.mcp.json` 的其他欄位與 server 的順序不變。縮排、換行與 BOM 照原檔。改之前先備份。
+- 先寫 `.mcp.json`。寫入失敗時，另外兩個檔都不寫。
+- 只在你信任的 repo 使用。加進 `.mcp.json` 的 server，`claude -p` 不用核准就會啟動（決策 `0011`）。
 
 不用人操作（headless）時，各工具還需要下面的設定（E5 實測）。`xa mcp` 結尾會印出同樣的提醒。xa 不改這些工具自己的設定。
 
@@ -182,8 +256,8 @@ codex exec -c 'projects={"<絕對路徑>"={trust_level="trusted"}}' \
 
 `.codex/config.toml` 的 xa 區塊外：
 
-- xa 產生的 server，區塊外只能有 `[mcp_servers.<server>.tools.<tool>]` 表。TOML 的各種引號寫法都認得。
-- 其他表會讓 codex 目標被拒絕，例如 `[mcp_servers.<server>]`、`[mcp_servers.<server>.env]`、`[[...]]`。
+- `.mcp.json` 有的 server，區塊外只能有定義相同的 `[mcp_servers.<server>]` 表，或只有 `[mcp_servers.<server>.tools.<tool>]` 表。TOML 的各種引號寫法都認得。
+- 其他表會讓 codex 目標被拒絕，例如定義不同的 `[mcp_servers.<server>]`、單獨的 `[mcp_servers.<server>.env]`、`[[...]]`。
 - 寫入前用 `tomllib` 解析整份結果。不合法就拒絕，不寫入。
 - 孤兒：xa 原本產生的 server 不再產生（從 `.mcp.json` 移除，或被略過），區塊外卻還有它的 `tools` 表時，拒絕，不寫入。處理方式：
   - 從 `.mcp.json` 移除的：刪除那些表，或把 server 加回 `.mcp.json`。
@@ -196,8 +270,11 @@ codex exec -c 'projects={"<絕對路徑>"={trust_level="trusted"}}' \
 
 `.agents/mcp_config.json` 的歸屬：
 
-- 檔內的每個 server 都由 `.mcp.json` 產生。同名的條目照 `.mcp.json` 重寫；內容有變的會印出 `replaced: <名稱>`。
-- 檔內有 xa 不會寫的 server（`.mcp.json` 沒有，或是被略過的 SSE server）時，exit 2，什麼都不寫。處理方式三選一：搬進 `.mcp.json`、手動刪除、加 `--prune`。
+- 檔內的每個 server 都由 `.mcp.json` 產生。同名的條目：
+  - 定義相同時原樣保留，包含 `agy` 專用的欄位（例如 `disabledTools`）。
+  - 定義不同時照 `.mcp.json` 重寫，並印出 `replaced: <名稱>`。`agy` 專用的欄位不保留。
+- 檔內有 xa 不會寫的 server（`.mcp.json` 沒有，或是被略過的 SSE server）時，exit 2，什麼都不寫。處理方式三選一：`--from agy`、`--prune`、手動修改。
+  - 停用的 server（`"disabled": true`）例外。`agy` 不會啟動它，所以留在原處，不用選。
 - `--prune`：刪除那些條目（有備份），並逐一印出 `pruned: <名稱>`。
 
 機密：
@@ -211,10 +288,11 @@ codex exec -c 'projects={"<絕對路徑>"={trust_level="trusted"}}' \
   - 遮罩只是盡量做，認不出的寫法就會漏掉。真正的保護是讓 git 忽略這些檔，見下面的 gitignore 規則。印出的 note 也這樣說。
   - 只有被遮住的值改變時，`--dry-run` 沒有可以顯示的 diff，改印一則 note：改變的是被遮住的值，加 `--show-secrets` 可以看。
 - `.codex/config.toml` 的 diff 不顯示上下文行，xa 區塊外的行一律遮住，並另外印一則 note 說明。使用者自己的設定可能含有機密。`--show-secrets` 也會顯示這些行。
-- `env` 或 `headers` 有不含 `${` 的值時，發 warning：值會被複製到 `.codex/config.toml` 與 `.agents/mcp_config.json`。
+- `env` 或 `headers` 有不含 `${` 的值時，發 warning，列出值會被複製到哪些檔。
 - git 忽略 `.mcp.json` 時，兩個輸出檔也必須被忽略，不管值放在哪裡。否則 exit 2，並列出要加進 `.gitignore` 的行。原因：輸出檔會複製 `.mcp.json` 的每一個值，機密可能在 `env`、`headers`、`args` 或 `url`。判斷方式見「git 是否忽略」。
+  - 反方向也一樣：git 忽略 `.codex/config.toml` 或 `.agents/mcp_config.json`，而這次從它加進 `.mcp.json` 的 server 有不含 `${` 的 `env` 或 `headers` 值時，`.mcp.json` 與另一個檔也必須被忽略。
   - 輸出檔已被 git 追蹤時，只加規則沒有用。沒有規則的已追蹤檔，一次列出要加的行與 `git rm --cached <檔>`；已經有規則的，只列 `git rm --cached`。磁碟上的檔會保留。
-- 非 Windows：新建的輸出檔用「umask 允許的權限 & `.mcp.json` 的權限」。已存在的檔用「舊權限 & `.mcp.json` 的權限」，只會收緊，不會放寬。
+- 非 Windows：新建的檔用「umask 允許的權限 & 來源檔的權限」。已存在的檔用「舊權限 & 來源檔的權限」，只會收緊，不會放寬。來源檔是 `.mcp.json`，以及這次把 server 加進 `.mcp.json` 的檔。
 
 ### `xa doctor [PATH] [--no-global] [--json]`
 
@@ -225,8 +303,16 @@ codex exec -c 'projects={"<絕對路徑>"={trust_level="trusted"}}' \
 - `--no-global` 只檢查專案，略過使用者層的檢查。
 - `AGENTS.md`：超過 24,000 bytes 是 error；超過 80 行是 warning。
 - `AGENTS.md` 的引用：行首的 `@path` 或 `@[...](...)`，以及程式碼以外、檔案確實存在的 `@path`，都是 warning。Claude Code 會展開它們，其他工具不會。`@~/` 開頭的路徑從 home 算起。`@` 後面是資料夾時不算。
+- `CLAUDE.md` 會不會擋住 `AGENTS.md`：
+  - 專案自己的 `CLAUDE.md` 引用了 `@AGENTS.md`，或和 `AGENTS.md` 是同一個檔時，沒有問題。`AGENTS.md` 已經載入，所以 `.claude/CLAUDE.md`、`CLAUDE.local.md` 與上層資料夾的 `CLAUDE.md` 也不回報。引用的寫法見 `xa init` 的「指示檔」。
+  - 否則，這些檔都會讓 Claude Code 不讀 `AGENTS.md`，發 error（`claude-md-shadows-agents-md`）。`xa init` 能處理時，建議就是執行它。`CLAUDE.md` 被 git 忽略時，建議是在它的開頭加一行 `@AGENTS.md`，不建議合併。
+- `AGENTS.md` 沒有提到 `HANDOFF.md` 時發 info（`agents-md-no-handoff-rules`）。`xa init` 會加上兩條交接規則。
 - 根目錄的檔名和 `AGENTS.md` 只差大小寫時（例如 `Agents.md`）發 warning（`agents-md-case`）：Windows 與 macOS 讀得到，Linux 讀不到，請改名。`.agents/skills/<名稱>/` 裡只差大小寫的 `SKILL.md` 也一樣（`skill-md-case`）。用 `os.listdir` 的名稱比對；兩種寫法同時存在時，請合併成一個。
-- `.gitignore`：repo 的 `.gitignore` 沒有忽略 `HANDOFF.md` 或 `.claude/skills` 時發 warning。只寫在 `.git/info/exclude` 或全域 excludes 檔的規則不算。
+- skill 資料夾：兩個方向的連結都算正確（見 `xa link` 的表）。
+  - 缺一邊時發 warning（`agents-skills-missing`、`claude-skills-missing`）。連結錯誤或失效時發 error（`claude-skills-link-wrong`、`agents-skills-link-broken` 等）。
+  - 兩個都是有內容的資料夾時發 info（`claude-skills-not-linked`），附上數量。
+- `.gitignore`：repo 的 `.gitignore` 沒有忽略 `HANDOFF.md` 或做成連結的 skill 資料夾時發 warning。只寫在 `.git/info/exclude` 或全域 excludes 檔的規則不算。
+  - `.gitignore` 有一行寫的是放實體檔案的 skill 資料夾時發 info（`gitignore-ignores-skills`）：`git add -A` 會跳過裡面的新檔。那一行通常是另一個方向留下的。xa 不刪除它。
   - `.gitignore` 用明確的 `!` 規則取消忽略時發 warning（`gitignore-entry-unignored`），內容同 `init` 的 warning：規則的位置、後果與修法。
   - 萬用字元或上層資料夾的 `!` 規則照「沒有忽略」回報，並指出決定結果的那一行。
   - 規則在 `.gitignore` 裡，但檔案已被 git 追蹤時，規則沒有作用，發 warning（`gitignore-entry-tracked`），建議 `git rm --cached HANDOFF.md`（資料夾加 `-r`）。磁碟上的檔會保留。
@@ -235,7 +321,8 @@ codex exec -c 'projects={"<絕對路徑>"={trust_level="trusted"}}' \
 - `.claude/` 內有殘留的 `.skills.xa-old-*` 資料夾時發 warning（見 `xa link`）。doctor 只回報，不刪除。
 - `.agents/skills/` 裡兩個資料夾的名稱只差大小寫時（例如 `Demo` 與 `demo`）發 warning（`skill-name-case`）：Windows 與 macOS 把它們當成同一個資料夾，checkout 後只剩一個。用 `os.listdir` 的實際名稱比對，只比較 A 到 Z 的大小寫。
 - `.agents/skills/<名稱>/SKILL.md` 本身是 symlink 時發 warning（`skill-md-symlink`）：Codex 不列出這個 skill（研究 `23` §4.2，實測，Linux），作業系統卻讀得到，所以不容易發現。修法：把 `SKILL.md` 換成一般檔，或改成連結整個 skill 資料夾。xa 不讀連結指向的檔。
-- `.claude/skills` 是專案搬移後留下的失效連結（目標以 `.agents/skills` 結尾）時，建議 `xa link`，它會換掉連結。
+- skill 資料夾的連結是專案搬移後留下的失效連結時，建議 `xa link`，它會換掉連結。
+- MCP：`xa mcp --check` 會失敗時發 warning（`mcp-out-of-date`）。沒有 `.mcp.json`，而 Codex 或 `agy` 的檔有 server 時發 info（`mcp-json-missing`），建議 `xa mcp`。
 - `.codex/config.toml` 等檔的巢狀太深（見 `xa mcp`）時，回報無法解析，照樣印出其他發現。
 - `AGENTS.md` 的 `@` 後面是網路路徑（`\\server\share\...`、`//server/...` 等）時發 warning，而且不檢查它：在 Windows 上，開啟這種路徑可能把你的登入資訊（NTLM hash）送給那台機器。
   - 只看 `@` 後面的文字本身（`~/` 開頭時看展開後的路徑）。專案或 `--home` 本身在網路路徑上時（例如 `\\wsl.localhost\...`），相對的 `@docs/style.md` 不算網路位置，照一般的引用檢查。
@@ -330,8 +417,8 @@ NAME 必須和磁碟上的名稱完全相同。只差在大小寫（A 到 Z）�
 | 代碼 | 意思 |
 |---|---|
 | 0 | 成功 |
-| 1 | 有目標被拒絕或失敗、`--check` 發現差異、`doctor` 或 `skills status` 有 error，或開始修改後才發生錯誤 |
-| 2 | 沒有改任何東西。例如來源不存在、名稱不合法、在 home 執行專案指令、規劃時發現衝突 |
+| 1 | 有目標被拒絕或失敗、`init` 有一步停下來、`--check` 發現差異、`doctor` 或 `skills status` 有 error，或開始修改後才發生錯誤 |
+| 2 | 沒有改任何東西。例如來源不存在、名稱不合法、在 home 執行專案指令、規劃時發現衝突，或 `xa mcp` 需要你用 `--from` 或 `--prune` 選擇 |
 | 130 | 被中斷（Ctrl+C）。上方的輸出列出已完成的步驟 |
 
 開始修改後才失敗時，訊息會說明哪些步驟已完成，以及備份在哪裡。
@@ -343,9 +430,9 @@ NAME 必須和磁碟上的名稱完全相同。只差在大小寫（A 到 Z）�
 `init` 與 `doctor`：repo 的 `.gitignore` 有沒有忽略它？只有 `.gitignore` 會跟著 clone，所以 `.git/info/exclude` 與全域 excludes 檔不算。
 
 - 在暫存資料夾建立一個空的 git repo（不用模板），只複製從 repo 根目錄到專案路徑上的 `.gitignore`，在那裡執行 `git check-ignore --no-index -v`。所以 `.git/info/exclude`、全域 excludes 檔、repo 的 config 都不影響結果，連結存不存在也不影響。指向 repo 外的 `.gitignore` 與連結不複製。
-- 連結 `.claude/skills` 用兩種角度問：當成資料夾（Windows 的 git 把 junction 當成資料夾），也當成檔案（Linux 與 macOS 的 git 把 symlink 當成檔案）。兩種都忽略才算已忽略。
+- 做成連結的 skill 資料夾（`.claude/skills` 或 `.agents/skills`）用兩種角度問：當成資料夾（Windows 的 git 把 junction 當成資料夾），也當成檔案（Linux 與 macOS 的 git 把 symlink 當成檔案）。兩種都忽略才算已忽略。
   - 所以結尾有 `/` 的 `.claude/skills/` 不算涵蓋它，經由上層資料夾（例如 `.claude/`）才算。原因（實測，Git for Windows 2.45.1）：同一條規則在 Windows 有效，在 Linux 與 macOS 無效，隊友會把連結提交上去。
-- 明確的 `!` 規則：去掉開頭的 `!`、開頭的 `/`、結尾的 `/` 之後，不含 `*`、`?`、`[`，而且就是該路徑（`HANDOFF.md` 或 `.claude/skills`）。不含 `/` 的規則用檔名比對，例如 `!HANDOFF.md`。只有這種規則算明確取消忽略：`init` 不補但發 warning，`doctor` 發 warning。
+- 明確的 `!` 規則：去掉開頭的 `!`、開頭的 `/`、結尾的 `/` 之後，不含 `*`、`?`、`[`，而且就是該路徑（例如 `HANDOFF.md` 或 `.claude/skills`）。不含 `/` 的規則用檔名比對，例如 `!HANDOFF.md`。只有這種規則算明確取消忽略：`init` 不補但發 warning，`doctor` 發 warning。
 - 其他 `!` 規則（萬用字元、上層資料夾）算「沒有忽略」：`init` 在檔尾補上 xa 的行，`doctor` 照同樣的方式回報。
   - 例外：比專案根目錄更深的 `.gitignore`（例如 `.claude/.gitignore`）裡的 `!` 規則。git 先看較深的檔，補在根目錄的行壓不過它，所以算明確取消忽略，只回報。
 - 沒有忽略的路徑，另外用 `git ls-files` 問是否已被追蹤。已追蹤時，`doctor` 與 `mcp` 一次列出要加的行與 `git rm --cached`。
@@ -390,7 +477,6 @@ NAME 必須和磁碟上的名稱完全相同。只差在大小寫（A 到 Z）�
 - 建議的指令只放入只含安全字元的路徑與 skill 名稱。含有 shell 會處理的字元時，指令改用佔位字（例如 `xa skills link <the name below>`），路徑或名稱單獨印成一行，請你自己加引號。刪除殘留資料夾時，xa 不印出任何刪除指令。
   - PowerShell 把排版引號（U+2018 到 U+201F，例如 `‘`、`’`、`“`、`”`）當成引號，所以它們也算不安全的字元。
 - repo 裡的任何檔案都不應該讓 `doctor`、`mcp`、`init`、`link` 以 traceback 結束。巢狀太深的檔走「無法解析」的路徑；萬一還是遇到太深的遞迴，xa 印出一行錯誤並以代碼 1 結束。
-  - 已知的例外：`.mcp.json`、`.codex/config.toml`、`.agents/mcp_config.json` 裡有 5000 位數以上的整數時，xa 以 traceback 結束，`doctor` 的其他發現也不會印出。
 - 不開啟從檔案內容讀到的網路路徑（`\\server\share`、`//server/share`、`\\?\UNC\`、`\\.\`、NT 寫法的 `\??\UNC\` 與 `\??\GLOBALROOT\Device\Mup\` 等，斜線方向都算），只看字串判斷：開啟它可能把 Windows 的登入資訊送給那台機器。適用：`AGENTS.md` 與共用指令來源裡的 `@` 路徑、產生檔標頭記錄的來源路徑。
   - 不在範圍內：專案裡指向網路位置的連結本身（例如 `AGENTS.md` 是 symlink）。這種連結要在可以建立 symlink 的環境 checkout 才會出現。
 - skill 名稱只能是單一資料夾名稱：不能有 `/`、`\`、`:`、`..`，不能以 `.` 開頭，不能以 `.` 或空白結尾。
@@ -424,7 +510,6 @@ xa 的設計對象是你自己的 repo，以及從可信來源 `git clone` 的 r
 會被惡意 repo 利用的：
 
 - 專案自帶的 `.git/` 可以讓 xa 呼叫的 git 執行指令（見「git 是否忽略」的限制）。
-- 設定檔裡的巨大整數讓 xa 以 traceback 結束，`doctor` 的其他警告不會顯示（見「安全設計」）。
 - `.codex/config.toml` 在 xa 區塊外的工具核准：`xa mcp` 拒絕寫入時（標記損壞、巢狀太深、`agy` 的檔多一個 server）不會列出它們。`xa doctor` 也不列。
 - 輸出只跳脫控制字元。U+202E 這類 Unicode 排版字元會原樣印出，過長的名稱也不截斷。`.gitignore` 的規則文字會放進訊息，所以有效的規則可以夾帶誤導的句子。
 - `.agents` 是指向專案外的連結時，`xa link` 會建立指向外面的連結，`xa doctor` 把外面的 skill 當成專案的 skill 列出，而且不報錯。
@@ -435,6 +520,7 @@ xa 的設計對象是你自己的 repo，以及從可信來源 `git clone` 的 r
 
 正常使用也可能遇到的：
 
+- 其他工具自動產生、但沒有成對標記的內容，`xa init` 會當成你自己的內容。
 - 經由 junction 或 symlink 開啟「repo 子資料夾裡的專案」時，`.gitignore` 的根會算錯。`xa init` 每執行一次就再補一次同樣的行；連結所在的資料夾另有 `.gitignore` 時，`xa init` 可能回報 OK 而沒有補行。用真實路徑開啟專案就不會發生。
 - 專案的 `.gitignore` 本身是 symlink 時，git 不讀它，`xa init` 每執行一次就再補一次同樣的行。
 - 較深的 `.gitignore`（例如 `.claude/.gitignore`）讀不到時，xa 改用只做整行比對的讀法，可能多補一行。
@@ -449,6 +535,7 @@ xa 的設計對象是你自己的 repo，以及從可信來源 `git clone` 的 r
 - macOS。
 - Linux 上的 Python 3.11（實測的是 WSL 的 Python 3.12.3）。
 - Linux 上的 `agy`。
+- `agy` 在 Linux、以及 macOS 上的所有工具，能不能讀到整個是 symlink 的 `.agents/skills`。Windows 的 junction（研究 `09` §4.1、`16`）與 Linux 的 Codex、Copilot CLI（研究 `23`）有實測。
 
 ### 其他
 

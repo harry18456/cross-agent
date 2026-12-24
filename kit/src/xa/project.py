@@ -1,7 +1,9 @@
 """xa init and xa link: the shared project layout.
 
-Layout: real skills live in .agents/skills (read by Codex, agy and Copilot);
-.claude/skills is a directory junction to it (Claude Code reads only that).
+Skills: Claude Code reads only .claude/skills; Codex, agy and Copilot read .agents/skills.
+One of them is a real folder and the other a directory junction to it. The folder that has
+content stays the real one; a new project gets .agents/skills. Two folders with content
+both stay as they are (docs/decisions/0012).
 """
 
 from __future__ import annotations
@@ -12,7 +14,7 @@ from dataclasses import dataclass
 from importlib.resources.abc import Traversable
 from pathlib import Path
 
-from xa import gitignore
+from xa import gitignore, instructions, mcp
 from xa.fsutil import (
     LINK_WORD,
     REMOVE_LINK_COMMAND,
@@ -51,10 +53,12 @@ from xa.output import say
 from xa.report import render_diff
 
 PROJECT_ROOT_SHOWN = "the project folder"
-GITIGNORE_LINES = ("/HANDOFF.md", ".claude/skills")
-LINK_ENTRY = ".claude/skills"  # the GITIGNORE_LINES entry that is a link to a folder
-# What `git add -A` would commit when a GITIGNORE_LINES entry is not ignored.
-GITIGNORE_CONTENT = {"/HANDOFF.md": "the handoff notes", ".claude/skills": "the skill copies in it"}
+HANDOFF_ENTRY = "/HANDOFF.md"
+CLAUDE_SKILLS, AGENTS_SKILLS = ".claude/skills", ".agents/skills"
+# What `git add -A` would commit when an entry is not ignored (see gitignore_states).
+GITIGNORE_CONTENT = dict.fromkeys((CLAUDE_SKILLS, AGENTS_SKILLS), "the skill copies in it") | {
+    HANDOFF_ENTRY: "the handoff notes"
+}
 OLD_HANDOFF_LINE = ".agents/HANDOFF.md"  # before the handoff file moved to the repo root
 SKIP_TEMPLATE_NAMES = {"__pycache__"}
 
@@ -64,27 +68,84 @@ def default_template_dir() -> Traversable:
     return importlib.resources.files("xa").joinpath("templates", "project")
 
 
+# --- which skills folder is the real one ---------------------------------------------
+
+
+def _has_entries(folder: Path) -> bool:
+    if not os.path.isdir(folder):
+        return False
+    with os.scandir(folder) as it:
+        return next(it, None) is not None
+
+
+def skills_layout(project: Path) -> str:
+    """Which folder holds the skills: "agents" (also for a new project), "claude" or "both"."""
+    agents, claude = project / AGENTS_SKILLS, project / CLAUDE_SKILLS
+    if is_link(claude):
+        return "agents"
+    if is_link(agents) and (points_to(agents, claude) or left_by_a_move(agents, claude) is not None):
+        return "claude"
+    if not _has_entries(claude):
+        return "agents"
+    return "both" if _has_entries(agents) else "claude"
+
+
+def skill_sides(project: Path, layout: str) -> tuple[Path, Path]:
+    """(the real folder, the link to it) in the layout "agents" or "claude"."""
+    agents, claude = project / AGENTS_SKILLS, project / CLAUDE_SKILLS
+    return (claude, agents) if layout == "claude" else (agents, claude)
+
+
+def compare_skills(project: Path) -> tuple[str, list[str]]:
+    """(the counts, the names) of the skills in two real folders."""
+    names: dict[str, set[str]] = {}
+    for shown in (CLAUDE_SKILLS, AGENTS_SKILLS):
+        with os.scandir(project / shown) as it:
+            names[shown] = {entry.name for entry in it if entry.is_dir() and not entry.name.startswith(".")}
+    claude, agents = names[CLAUDE_SKILLS], names[AGENTS_SKILLS]
+    shared = sorted(claude & agents)
+    groups = {f"only in {CLAUDE_SKILLS}": sorted(claude - agents), f"only in {AGENTS_SKILLS}": sorted(agents - claude)}
+    groups["different"] = [
+        name for name in shared if tree_hash(project / CLAUDE_SKILLS / name) != tree_hash(project / AGENTS_SKILLS / name)
+    ]
+    same = len(shared) - len(groups["different"])
+    counts = ", ".join([f"{same} the same", *(f"{len(found)} {what}" for what, found in groups.items())])
+    return counts, [f"{what}: {', '.join(found)}" for what, found in groups.items() if found]
+
+
 # --- .gitignore --------------------------------------------------------------------
 
 
 def gitignore_states(project: Path, lines: list[str] | None = None) -> dict[str, gitignore.RepoState]:
-    """How the repository's .gitignore files treat each GITIGNORE_LINES entry.
+    """How the repository's .gitignore files treat each path it must ignore: the handoff file
+    and the skills folder that is a link. A folder that holds the skills is never one of them.
 
     Only those files travel with a clone (see gitignore.repo_states). lines: the
     project's .gitignore lines when the caller has read them already.
     """
-    rels = {entry: entry.removeprefix("/") for entry in GITIGNORE_LINES}
-    states = gitignore.repo_states(project, list(rels.values()), [LINK_ENTRY], lines)
+    layout = skills_layout(project)
+    links = [] if layout == "both" else [rel_display(skill_sides(project, layout)[1], project)]
+    rels = {entry: entry.removeprefix("/") for entry in (HANDOFF_ENTRY, *links)}
+    states = gitignore.repo_states(project, list(rels.values()), links, lines)
     return {entry: states[rel] for entry, rel in rels.items()}
 
 
 def gitignore_missing(project: Path) -> list[str]:
-    """The GITIGNORE_LINES that the repository's .gitignore files do not cover."""
+    """The entries that the repository's .gitignore files do not cover (see gitignore_states)."""
     return [entry for entry, state in gitignore_states(project).items() if state.state == gitignore.MISSING]
 
 
+def ignored_real_folders(project: Path, lines: list[str]) -> list[str]:
+    """The folders with real skills that a .gitignore line names: another layout needed that line."""
+    layout = skills_layout(project)
+    real = [CLAUDE_SKILLS, AGENTS_SKILLS]
+    if layout != "both":
+        real = [rel_display(skill_sides(project, layout)[0], project)]
+    return [folder for folder in real if any(line.strip("/") == folder for line in lines)]
+
+
 def unignored_text(entry: str, bang: gitignore.BangRule) -> tuple[str, str]:
-    """(what is wrong, how to fix it) for the ! rule that keeps a GITIGNORE_LINES entry in git."""
+    """(what is wrong, how to fix it) for the ! rule that keeps an entry in git (see gitignore_states)."""
     path = entry.removeprefix("/")
     where = f"line {bang.line} of {bang.file}"
     return (
@@ -161,28 +222,26 @@ class Action:
 class LinkPlan:
     project: Path
     actions: list[Action]
-    status: str  # "ok" when nothing needs to change, "partial" or "change" otherwise
-
-    @property
-    def claude(self) -> Path:
-        return self.project / ".claude" / "skills"
+    status: str  # "ok" when nothing needs to change, "both" for two real folders, else "partial" or "change"
+    real: Path  # the folder that holds the skills
+    link: Path  # the link to it
 
 
 def _refuse(message: str, details: list[str] | None = None) -> XaError:
     return XaError(message, 2, details=details)
 
 
-def left_by_a_move(claude: Path) -> Path | None:
-    """Where a broken .claude/skills link points when that ends in .agents/skills, else None.
+def left_by_a_move(link: Path, real: Path) -> Path | None:
+    """Where a broken skills link points when that ends like real (.agents/skills), else None.
 
     Such a link is what xa made before the project was moved or renamed (a
     junction holds an absolute path), so xa link may replace it.
     """
-    if not is_link(claude) or os.path.exists(claude):
+    if not is_link(link) or os.path.exists(link):
         return None
-    target = read_link_target(claude)
-    tail = [os.path.normcase(part) for part in target.parts[-2:]]
-    return target if tail == [os.path.normcase(".agents"), os.path.normcase("skills")] else None
+    target = read_link_target(link)
+    tails = [[os.path.normcase(part) for part in path.parts[-2:]] for path in (target, real)]
+    return target if tails[0] == tails[1] else None
 
 
 def _nearest_existing(path: Path) -> Path:
@@ -201,68 +260,70 @@ def _check_tool_folders(project: Path) -> None:
         raise _refuse(".claude and .agents overlap: one is inside the other (through a link); separate them")
 
 
-def _plan_agents_side(project: Path, agents: Path, claude: Path) -> list[Action]:
-    if not os.path.lexists(agents):
-        ensure_within(agents, project, resolve=True)
-        return [Action("mkdir", agents)]
-    if is_link(agents) and not os.path.exists(agents):
-        raise _refuse(f".agents/skills is a broken link; remove it ({REMOVE_LINK_COMMAND}) and run xa link again")
-    if not os.path.isdir(agents):
-        raise _refuse(".agents/skills exists but is not a folder")
-    if is_link(agents) and os.path.lexists(claude) and is_within(agents, claude, resolve=True):
+def _plan_real_side(project: Path, real: Path, link: Path) -> list[Action]:
+    shown = rel_display(real, project)
+    if not os.path.lexists(real):
+        ensure_within(real, project, resolve=True)
+        return [Action("mkdir", real)]
+    if is_link(real) and not os.path.exists(real):
+        raise _refuse(f"{shown} is a broken link; remove it ({REMOVE_LINK_COMMAND}) and run xa link again")
+    if not os.path.isdir(real):
+        raise _refuse(f"{shown} exists but is not a folder")
+    if is_link(real) and os.path.lexists(link) and is_within(real, link, resolve=True):
         raise _refuse(
-            ".agents/skills is a link into .claude/skills; xa keeps the real folder in "
-            f".agents/skills. Remove that link ({REMOVE_LINK_COMMAND}) first"
+            f"{shown} is a link into {rel_display(link, project)}; xa needs a real folder there. Remove that link "
+            f"({REMOVE_LINK_COMMAND}) first"
         )
     return []
 
 
 def plan_link(project: Path, migrate: bool = False) -> LinkPlan:
-    """Work out every step first; raise XaError (nothing changed) on any problem."""
-    agents = project / ".agents" / "skills"
-    claude_parent = project / ".claude"
-    claude = claude_parent / "skills"
-    _check_tool_folders(project)
-    actions = _plan_agents_side(project, agents, claude)
-    if os.path.lexists(claude_parent) and not os.path.isdir(claude_parent):
-        raise _refuse(".claude exists but is not a folder")
+    """Work out every step first; raise XaError (nothing changed) on any problem.
 
-    state = entry_state(claude, agents)
-    if state == "broken" and not os.path.lexists(agents) and same_path(read_link_target(claude), agents):
-        state = "ok"  # it points at .agents/skills, which the first step creates
+    migrate: .agents/skills becomes the real folder, wherever the skills are now.
+    """
+    _check_tool_folders(project)
+    layout = "agents" if migrate else skills_layout(project)
+    real, link = skill_sides(project, layout)
+    if layout == "both":
+        return LinkPlan(project, [], "both", real, link)
+    shown = rel_display(link, project)
+    actions = _plan_real_side(project, real, link)
+    if os.path.lexists(link.parent) and not os.path.isdir(link.parent):
+        raise _refuse(f"{rel_display(link.parent, project)} exists but is not a folder")
+
+    def change(*steps: Action) -> LinkPlan:
+        return LinkPlan(project, [*actions, *steps], "change", real, link)
+
+    state = entry_state(link, real)
+    if state == "broken" and not os.path.lexists(real) and same_path(read_link_target(link), real):
+        state = "ok"  # it points at the real folder, which the first step creates
     if state == "ok":
-        return LinkPlan(project, actions, "ok" if not actions else "partial")
-    stale = left_by_a_move(claude) if state == "broken" else None
+        return LinkPlan(project, actions, "ok" if not actions else "partial", real, link)
+    stale = left_by_a_move(link, real) if state == "broken" else None
     if stale is not None:
-        ensure_within(claude.parent, project, resolve=True)  # the link itself goes first
-        return LinkPlan(project, [*actions, Action("drop-broken", claude, stale), Action("link", claude, agents)], "change")
+        ensure_within(link.parent, project, resolve=True)  # the link itself goes first
+        return change(Action("drop-broken", link, stale), Action("link", link, real))
     if state in ("wrong", "broken"):
-        target = link_target_display(claude, project)
+        target = link_target_display(link, project)
         raise _refuse(
-            f".claude/skills is a {state} {link_kind(claude)} to {target}; remove it ({REMOVE_LINK_COMMAND}) and run "
+            f"{shown} is a {state} {link_kind(link)} to {target}; remove it ({REMOVE_LINK_COMMAND}) and run "
             "xa link again"
         )
     if state == "file":
-        raise _refuse(".claude/skills is a file; move it away and run xa link again")
+        raise _refuse(f"{shown} is a file; move it away and run xa link again")
 
-    ensure_within(claude, project, resolve=True)
+    ensure_within(link, project, resolve=True)
     if state == "missing":
-        if not os.path.lexists(claude_parent):
-            actions.append(Action("mkdir", claude_parent))
-        actions.append(Action("link", claude, agents))
-        return LinkPlan(project, actions, "change")
+        parent = [] if os.path.lexists(link.parent) else [Action("mkdir", link.parent)]
+        return change(*parent, Action("link", link, real))
 
-    # state == "dir": a real .claude/skills folder
-    with os.scandir(claude) as it:
+    # state == "dir": a real folder, with content only for --migrate (see skills_layout)
+    with os.scandir(link) as it:
         names = sorted(entry.name for entry in it)
     if not names:
-        return LinkPlan(project, [*actions, Action("rmdir", claude), Action("link", claude, agents)], "change")
-    if not migrate:
-        raise _refuse(
-            ".claude/skills is a real folder with content. Run `xa link --migrate` to move "
-            "its skills into .agents/skills first"
-        )
-    return LinkPlan(project, [*actions, *_plan_migration(project, claude, agents, names)], "change")
+        return change(Action("rmdir", link), Action("link", link, real))
+    return change(*_plan_migration(project, link, real, names))
 
 
 def _plan_migration(project: Path, claude: Path, agents: Path, names: list[str]) -> list[Action]:
@@ -387,14 +448,14 @@ class _Migration:
             return f" (set aside as {self._show(self.retired)}; the backup folder is on another volume)"
         return f": {self._show(self.retired)}"
 
-    def _link(self, claude: Path, agents: Path) -> None:
+    def _link(self, link: Path, real: Path) -> None:
         try:
-            create_dir_link(claude, agents, root=self.plan.project)
+            create_dir_link(link, real, root=self.plan.project)
         except OSError as exc:
             if self.retired is None:
                 raise
             try:
-                rename_path(self.retired, claude)
+                rename_path(self.retired, link)
             except OSError as undo:
                 raise XaError(
                     f"{exc}, and moving .claude/skills back failed ({undo}). It holds only duplicates of "
@@ -408,7 +469,7 @@ class _Migration:
     def _finish_aside(self, aside: Path) -> None:
         """Back up the set-aside duplicates, then delete them (SKILL.md first)."""
         try:
-            saved = self.scope.save(aside, as_path=self.plan.claude)
+            saved = self.scope.save(aside, as_path=self.plan.link)
             remove_set_aside(aside)
         except KeyboardInterrupt:
             message, fix, alone = leftover_note_for(self.plan.project, aside)
@@ -478,8 +539,18 @@ def _link(home: Path, project: Path, migrate: bool, dry_run: bool) -> None:
         _warn_leftovers(project)  # report only: a refused link changes nothing
         raise
     moved: dict[str, Path] = {}
+    if plan.status == "both":
+        counts, names = compare_skills(project)
+        say(f"link: OK, {CLAUDE_SKILLS} and {AGENTS_SKILLS} are both real folders, so neither is a link to the other")
+        say(*(f"  {line}" for line in (counts, *names)))
+        say(
+            "  Different copies are normal when another tool generates one version per agent. To keep all skills in "
+            f"{AGENTS_SKILLS}, merge the different ones, then run `xa link --migrate`."
+        )
+        _warn_leftovers(project)  # nothing is changed
+        return
     if plan.status == "ok":
-        say("link: OK, .claude/skills -> .agents/skills")
+        say(f"link: OK, {rel_display(plan.link, project)} -> {rel_display(plan.real, project)}")
     elif dry_run:
         say(*(f"link: would {action.describe(project)}" for action in plan.actions))
         moved = {action.target.name: action.path for action in plan.actions if action.kind == "move" and action.target}
@@ -538,6 +609,31 @@ def _init_gitignore(home: Path, project: Path, scope: Scope, dry_run: bool) -> b
     return True
 
 
+def _init_instructions(home: Path, scope: Scope, project: Path, template: bytes, dry_run: bool) -> tuple[bool, int, int]:
+    """AGENTS.md and CLAUDE.md (see instructions.plan). Returns (done, files created, files left alone)."""
+    created = 0
+    try:
+        plan = instructions.plan(project, template)
+    except (OSError, XaError) as exc:
+        say(f"instructions: not done: {exc}", *(f"  {line}" for line in getattr(exc, "details", [])))
+        return False, 0, 0
+    for change in plan.changes:
+        path, saved = project / change.rel, None
+        new = not os.path.lexists(path)
+        if not dry_run:
+            try:
+                saved = scope.write(path, change.data)
+            except (OSError, XaError) as exc:
+                say(f"instructions: failed: could not write {change.rel}: {exc}")
+                return False, created, 0
+        created += new
+        verb = ("would create" if new else "would change") if dry_run else ("created" if new else "changed")
+        note = f" (backup: {home_display(saved, home)})" if saved else ""
+        say(f"{verb} {change.rel}{': ' if change.what else ''}{change.what}{note}")
+    say(*(f"skipped {text}" for text in plan.left))
+    return True, created, len(plan.left)
+
+
 def run_init(
     home: Path,
     project: Path,
@@ -550,20 +646,25 @@ def run_init(
         raise XaError(f"{project.as_posix()} is not a folder")
     refuse_home_project(project, home, "init", dirs.claude if dirs else None)
     templates = template_dir if template_dir is not None else default_template_dir()
-    if not templates.is_dir():
+    agents_template = templates.joinpath(instructions.AGENTS)
+    if not agents_template.is_file():
         raise XaError("the project templates are missing from this xa install")
     scope = Scope.for_project(project, Backup(home))
     verb = "would create" if dry_run else "created"
 
-    # 1. Templates: check every destination before writing anything.
+    # 1. The skills, into every folder that holds them: check every destination before writing anything.
     to_create: list[tuple[Path, Traversable]] = []
     skipped: list[Path] = []
+    folders = {"agents": (".agents",), "claude": (".claude",), "both": (".agents", ".claude")}[skills_layout(project)]
     for parts, item in _iter_templates(templates):
-        dest = scope.check(project.joinpath(*parts))
-        if os.path.lexists(dest):
-            skipped.append(dest)
-        else:
-            to_create.append((dest, item))
+        for folder in folders if parts[0] == ".agents" else parts[:1]:
+            dest = scope.check(project.joinpath(folder, *parts[1:]))
+            if parts == (instructions.AGENTS,):
+                continue  # step 2
+            if os.path.lexists(dest):
+                skipped.append(dest)
+            else:
+                to_create.append((dest, item))
     for count, (dest, item) in enumerate(to_create):
         if not dry_run:
             try:
@@ -576,17 +677,24 @@ def run_init(
         say(f"{verb} {rel_display(dest, project)}")
     say(*(f"skipped {rel_display(dest, project)} (already exists)" for dest in skipped))
 
-    # 2. .gitignore entries.
-    ok = _init_gitignore(home, project, scope, dry_run)
+    # 2. AGENTS.md and CLAUDE.md.
+    ok, created, left = _init_instructions(home, scope, project, agents_template.read_bytes(), dry_run)
 
-    # 3. Skills link.
+    # 3. .gitignore entries.
+    ok = _init_gitignore(home, project, scope, dry_run) and ok
+
+    # 4. Skills link.
     try:
         _link(home, project, migrate=False, dry_run=dry_run)
     except XaError as exc:
         ok = False
         say(f"link: {'not done' if exc.exit_code == 2 else 'failed'}: {exc.oneline()}")
 
-    # 4. Summary.
-    say(f"init: {len(to_create)} file(s) {'to create' if dry_run else 'created'}, {len(skipped)} skipped.")
+    # 5. Summary.
+    created += len(to_create)
+    say(f"init: {created} file(s) {'to create' if dry_run else 'created'}, {len(skipped) + left} skipped.")
     say("Next: run `xa doctor` to check the setup.")
+    has_source = os.path.lexists(project / mcp.SOURCE_NAME)
+    if mcp.check_problems(project) if has_source else mcp.servers_without_source(project):
+        say("MCP: run `xa mcp` to give every tool the same servers.")
     return 0 if ok else 1

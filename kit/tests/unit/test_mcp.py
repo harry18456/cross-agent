@@ -229,7 +229,7 @@ def test_mcp_counts_skipped_sse_servers_as_extra(home, project, source, run_xa):
 
 def test_mcp_prune_deletes_extra_entries_and_reports_replacements(home, project, source, run_xa):
     write(agy(project), json.dumps({"mcpServers": {"fs": {"command": "old"}, "remote": AGY["mcpServers"]["remote"], "legacy": {}}}))
-    code, out, _ = run_xa("mcp", project, "--prune")
+    code, out, _ = run_xa("mcp", project, "--prune", "--from", "claude")  # decision 0012: xa never synced this project
     assert code == 0
     assert json.loads(agy(project).read_text(encoding="utf-8")) == AGY
     assert "pruned: legacy" in out
@@ -241,7 +241,7 @@ def test_mcp_prune_deletes_extra_entries_and_reports_replacements(home, project,
 def test_mcp_prune_dry_run_lists_changes_and_writes_nothing(home, project, source, tmp_path, run_xa):
     write(agy(project), json.dumps({"mcpServers": {"fs": {"command": "old"}, "legacy": {}}}))
     before = tree_snapshot(tmp_path)
-    code, out, _ = run_xa("mcp", project, "--prune", "--dry-run")
+    code, out, _ = run_xa("mcp", project, "--prune", "--from", "claude", "--dry-run")
     assert code == 0
     assert "would prune: legacy" in out and "would replace: fs" in out
     assert tree_snapshot(tmp_path) == before
@@ -358,7 +358,7 @@ def test_mcp_dry_run_hides_env_and_header_values(home, project, run_xa):
     # Item 3: secrets in .mcp.json must not be printed.
     write(project / ".mcp.json", json.dumps(SECRET_SERVERS))
     write(agy(project), json.dumps({"mcpServers": {"db": {"command": "db-mcp", "env": {"DB_PASSWORD": "0ld-pass"}}}}))
-    code, out, _ = run_xa("mcp", project, "--dry-run")
+    code, out, _ = run_xa("mcp", project, "--dry-run", "--from", "claude")
     assert code == 0
     for secret in ("s3cr3t-value", "abc123", "0ld-pass", "${DB_HOST}"):
         assert secret not in out

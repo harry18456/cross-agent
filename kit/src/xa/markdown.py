@@ -32,6 +32,7 @@ _LINE_REF = re.compile(r"^@\S")
 _AGY_REF = re.compile(r"@\[[^\]\n]*\]\([^)\n]*\)")
 _INLINE_REF = re.compile(r"(?<!\S)@([^\s`]+)")
 _TRAILING_PUNCTUATION = ".,;:!?)]}>'\""
+_HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 
 
 @dataclass
@@ -148,11 +149,11 @@ def _single_quoted(rest: str) -> str:
     return "".join(out)
 
 
-def _unfenced_lines(text: str) -> list[tuple[int, str]]:
-    """(line number, line) for every line outside fenced code blocks."""
+def outside_fences(lines: list[str]) -> list[int]:
+    """The indexes of the lines outside fenced code blocks (the fence lines belong to the block)."""
     out = []
     fence: str | None = None
-    for number, line in enumerate(_lines(text), start=1):
+    for index, line in enumerate(lines):
         opener = _FENCE.match(line)
         if fence is not None:
             if opener and opener.group(1)[0] == fence[0] and len(opener.group(1)) >= len(fence):
@@ -161,8 +162,14 @@ def _unfenced_lines(text: str) -> list[tuple[int, str]]:
         if opener:
             fence = opener.group(1)
             continue
-        out.append((number, line))
+        out.append(index)
     return out
+
+
+def _unfenced_lines(text: str) -> list[tuple[int, str]]:
+    """(line number, line) for every line outside fenced code blocks."""
+    lines = _lines(text)
+    return [(index + 1, lines[index]) for index in outside_fences(lines)]
 
 
 def find_references(text: str) -> list[tuple[int, str]]:
@@ -234,3 +241,13 @@ def inline_references(text: str) -> list[tuple[int, str]]:
             if token:
                 found.append((number, token))
     return found
+
+
+def imported_paths(text: str) -> set[str]:
+    """Every @path that is surely an import: outside code spans, fenced code blocks and HTML comments.
+
+    The path runs up to the next space, so "@a.md)" is not an import of a.md. inline_references
+    is wider: it feeds warnings, and there a path too many does no harm.
+    """
+    visible = _HTML_COMMENT.sub("", "\n".join(line for _number, line in _unfenced_lines(text)))
+    return {m.group(1) for line in visible.split("\n") for m in _INLINE_REF.finditer(_blank_code_spans(line))}

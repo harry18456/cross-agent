@@ -35,7 +35,7 @@ def bounded_ancestors(monkeypatch, tmp_path):
 
 
 def good_project(project: Path) -> Path:
-    write(project / "AGENTS.md", "# Rules\n\nBe kind.\n")
+    write(project / "AGENTS.md", "# Rules\n\nBe kind. Leave notes in HANDOFF.md.\n")
     make_skill(project / ".agents" / "skills", "demo")
     make_link(project / ".claude" / "skills", project / ".agents" / "skills")
     write(project / ".gitignore", GITIGNORE)
@@ -129,6 +129,122 @@ def test_user_level_claude_md_in_home_is_ignored(home, run_xa):
     assert "claude-md-shadows-agents-md" in codes(findings)
 
 
+# Decision 0012: xa init starts from any instruction file, and doctor knows what it does.
+
+
+@pytest.mark.parametrize("text", ["@AGENTS.md\n", "@./AGENTS.md\n\nOnly for Claude Code.\n", "See @AGENTS.md first.\n"])
+def test_a_claude_md_that_imports_agents_md_is_fine(home, project, run_xa, text):
+    good_project(project)
+    write(project / "CLAUDE.md", text)
+    assert run(run_xa, project, "--no-global") == (0, [])
+    # AGENTS.md is loaded through the import, whatever other CLAUDE.md files there are.
+    for path in (project / "CLAUDE.local.md", project / ".claude" / "CLAUDE.md", project.parent / "CLAUDE.md"):
+        write(path, "x\n")
+    assert run(run_xa, project, "--no-global") == (0, [])
+
+
+@pytest.mark.parametrize("text", ["`@AGENTS.md`\n", "```\n@AGENTS.md\n```\n", "<!-- @AGENTS.md -->\n", "@AGENTS.md.\n"])
+def test_text_that_only_looks_like_the_import_does_not_count(home, project, run_xa, text):
+    good_project(project)
+    write(project / "CLAUDE.md", text)
+    code, findings = run(run_xa, project, "--no-global")
+    assert code == 1 and codes(findings) == ["claude-md-shadows-agents-md"]
+
+
+def test_an_import_in_a_parent_folder_reads_another_agents_md(home, project, run_xa):
+    good_project(project)
+    write(project.parent / "CLAUDE.md", "@AGENTS.md\n")
+    assert "claude-md-shadows-agents-md" in codes(run(run_xa, project, "--no-global")[1])
+
+
+def test_claude_md_and_agents_md_as_one_file_are_fine(home, project, run_xa):
+    good_project(project)
+    os.link(project / "AGENTS.md", project / "CLAUDE.md")
+    assert run(run_xa, project, "--no-global") == (0, [])
+
+
+def test_a_symlink_that_git_wrote_as_text_gets_its_own_advice(home, project, run_xa):
+    # "make CLAUDE.md a single line" would break the link for everyone else.
+    good_project(project)
+    write(project / "CLAUDE.md", "AGENTS.md")
+    code, findings = run(run_xa, project, "--no-global")
+    assert code == 1 and codes(findings) == ["claude-md-shadows-agents-md"]
+    assert "core.symlinks" in findings[0]["fix"] and "single line" not in findings[0]["fix"]
+
+
+@pytest.mark.parametrize("agents_text", ["", "# Same\n"])
+def test_the_fix_is_xa_init_when_that_solves_it(home, project, run_xa, agents_text):
+    good_project(project)
+    write(project / "AGENTS.md", agents_text)
+    write(project / "CLAUDE.md", "# Same\n")
+    _, findings = run(run_xa, project, "--no-global")
+    shadow = next(f for f in findings if f["code"] == "claude-md-shadows-agents-md")
+    assert shadow["level"] == "error" and shadow["fix"].startswith("Run `xa init`")
+    assert run_xa("init", project)[0] == 0
+    assert run(run_xa, project, "--no-global") == (0, [])
+
+
+def test_the_fix_is_a_merge_when_xa_init_would_stop(home, project, run_xa):
+    good_project(project)
+    write(project / "CLAUDE.md", "# Other\n")
+    _, findings = run(run_xa, project, "--no-global")
+    fix = next(f["fix"] for f in findings if f["code"] == "claude-md-shadows-agents-md")
+    assert "Merge it into AGENTS.md, then make CLAUDE.md a single line: @AGENTS.md" in fix
+
+
+def test_the_fix_for_an_ignored_claude_md_does_not_share_its_text(home, project, run_xa):
+    good_project(project)
+    write(project / "CLAUDE.md", "Mine.\n")
+    write(project / ".gitignore", (project / ".gitignore").read_text(encoding="utf-8") + "CLAUDE.md\n")
+    _, findings = run(run_xa, project, "--no-global")
+    fix = next(f["fix"] for f in findings if f["code"] == "claude-md-shadows-agents-md")
+    assert "Merge" not in fix and "put the line @AGENTS.md at the top of CLAUDE.md" in fix
+
+
+def test_an_unreadable_gitignore_does_not_stop_the_check_of_claude_md(home, project, run_xa):
+    good_project(project)
+    write(project / "CLAUDE.md", "Mine.\n")
+    write(project / ".gitignore", b"\xff\xfe\xfa bad \x80\n")
+    _, findings = run(run_xa, project, "--no-global")
+    assert {"claude-md-shadows-agents-md", "gitignore-unreadable"} <= set(codes(findings))
+
+
+@pytest.mark.parametrize("rel", ["CLAUDE.local.md", ".claude/CLAUDE.md"])
+def test_xa_init_is_no_fix_for_the_other_claude_files(home, project, run_xa, rel):
+    good_project(project)
+    write(project / rel, "x\n")
+    _, findings = run(run_xa, project, "--no-global")
+    assert "xa init" not in next(f["fix"] for f in findings if f["code"] == "claude-md-shadows-agents-md")
+
+
+def test_agents_md_without_the_handoff_rules_is_info(home, project, run_xa):
+    good_project(project)
+    write(project / "AGENTS.md", "# Rules\n")
+    code, findings = run(run_xa, project, "--no-global")
+    assert code == 0 and codes(findings) == ["agents-md-no-handoff-rules"]
+    assert findings[0]["level"] == "info" and "Run `xa init`" in findings[0]["fix"]
+    assert run_xa("init", project)[0] == 0
+    assert run(run_xa, project, "--no-global") == (0, [])
+
+
+def test_the_handoff_rules_are_added_by_hand_where_xa_init_leaves_the_file_alone(home, project, run_xa):
+    good_project(project)
+    write(project / "AGENTS.md", "# Rules\n")
+    os.link(project / "AGENTS.md", project / "CLAUDE.md")
+    _, findings = run(run_xa, project, "--no-global")
+    assert codes(findings) == ["agents-md-no-handoff-rules"]
+    assert "Run `xa init`" not in findings[0]["fix"]
+
+
+def test_an_install_without_its_templates_still_gets_the_findings(home, project, run_xa, monkeypatch, tmp_path):
+    good_project(project)
+    write(project / "CLAUDE.md", "# Rules\n")
+    monkeypatch.setattr("xa.project.default_template_dir", lambda: tmp_path / "not there")
+    code, findings = run(run_xa, project, "--no-global")
+    assert code == 1 and codes(findings) == ["claude-md-shadows-agents-md"]
+    assert "xa init" not in findings[0]["fix"]
+
+
 @pytest.mark.parametrize(
     "rel, code_name",
     [
@@ -162,10 +278,10 @@ def test_agents_md_size_limits(home, project, run_xa):
 def test_agents_md_line_limit_is_80(home, project, run_xa):
     # Item 11 (decision 0001): AGENTS.md is a map; aim for 80 lines or fewer.
     good_project(project)
-    write(project / "AGENTS.md", "x\n" * 80)
+    write(project / "AGENTS.md", "HANDOFF.md\n" * 80)
     _, findings = run(run_xa, project, "--no-global")
     assert findings == []
-    write(project / "AGENTS.md", "x\n" * 81)
+    write(project / "AGENTS.md", "HANDOFF.md\n" * 81)
     code, findings = run(run_xa, project, "--no-global")
     assert code == 0
     assert level_of(findings, "agents-md-too-long") == "warning"
@@ -193,13 +309,20 @@ def test_missing_skill_folders_are_warnings(home, project, run_xa):
     assert level_of(findings, "claude-skills-missing") == "warning"
 
 
-def test_real_claude_skills_folder_is_a_warning(home, project, run_xa):
+@pytest.mark.parametrize("kind", ["empty folder", "file"])
+def test_a_claude_skills_that_is_no_link_is_a_warning(home, project, run_xa, kind):
+    # A real folder with skills of its own is info: see test_skill_layouts.
     good_project(project)
     fsutil.remove_link(project / ".claude" / "skills")
-    make_skill(project / ".claude" / "skills", "other")
+    if kind == "file":
+        write(project / ".claude" / "skills", "x")
+    else:
+        (project / ".claude" / "skills").mkdir()
     code, findings = run(run_xa, project, "--no-global")
     assert code == 0
     assert level_of(findings, "claude-skills-not-linked") == "warning"
+    fix = next(f["fix"] for f in findings if f["code"] == "claude-skills-not-linked")
+    assert fix == ("Move it away, then run `xa link`." if kind == "file" else "Run `xa link`: it replaces the empty folder.")
 
 
 def test_wrong_and_broken_claude_skills_links_are_errors(home, project, tmp_path, run_xa):

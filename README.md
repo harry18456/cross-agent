@@ -12,11 +12,13 @@
 
 以專案層為主。隊友 clone 這個 repo 時也需要的東西，都放在專案裡（`0010`）：
 
-1. 專案規則與知識地圖寫在根目錄的 `AGENTS.md`。四個工具都讀它。
+1. 專案規則與知識地圖寫在根目錄的 `AGENTS.md`。四個工具都讀它。既有的 `CLAUDE.md` 改成一行 `@AGENTS.md`。
 2. 專案知識寫在 `docs/`，跟程式碼一起 review。
 3. 換 agent 前，用 `handoff` skill 在 repo 根目錄寫 `HANDOFF.md`。下一個 agent 用 `resume` skill 接手。
-4. skills 放在 `.agents/skills/`。Claude Code 經由 `.claude/skills` 這個 junction 看到它們。
+4. skills 放在 `.agents/skills/`。Claude Code 經由 `.claude/skills` 這個連結看到它們。專案原本只有 `.claude/skills/` 時，連結的方向相反，不用搬檔案。
 5. 專案的 MCP server 寫在 `.mcp.json`。`xa mcp` 產生 Codex 與 `agy` 的設定。
+
+專案已經有其中一種檔時，xa 從它開始，補上缺的那一邊。兩邊不同時 xa 不猜，由你選（`0012`）。
 
 全域層是選用，只放個人偏好：個人規則寫一份，用 `xa sync` 寫到四個工具各自的位置；個人 skills 用 `xa skills` 共用。
 
