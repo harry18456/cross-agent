@@ -18,6 +18,12 @@ uv tool install ./kit
 xa --version
 ```
 
+安裝的是當時的版本。repo 裡的 xa 有變更後，在 repo 根目錄更新：
+
+```bash
+uv tool install --reinstall ./kit
+```
+
 不想安裝時：
 
 ```bash
