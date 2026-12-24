@@ -509,9 +509,13 @@ def _check_handoff(project: Path) -> list[Finding]:
     ]
 
 
-def _check_mcp(project: Path) -> list[Finding]:
+def _check_mcp(project: Path, at_home: bool) -> list[Finding]:
     if not os.path.lexists(project / mcp.SOURCE_NAME):
-        return []
+        names = mcp.servers_without_source(project)
+        if at_home or not names:  # at home these are the user's own settings
+            return []
+        message = f"there is no .mcp.json, and these MCP servers are only in {mcp.OUTPUT_NAMES}: {', '.join(names)}"
+        return [Finding("info", "mcp-json-missing", message, "Run `xa mcp` to give them to every tool.")]
     return [
         Finding("warning", "mcp-out-of-date", f"xa mcp --check fails: {problem}", "Run `xa mcp`.")
         for problem in mcp.check_problems(project)
@@ -544,7 +548,7 @@ def check_project(project: Path, home: Path, dirs: UserDirs | None = None) -> li
         *_check_leftovers(project),
         *_check_gitignore(project, at_home),
         *_check_handoff(project),
-        *_check_mcp(project),
+        *_check_mcp(project, at_home),
     ]
 
 

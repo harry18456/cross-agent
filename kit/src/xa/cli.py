@@ -35,7 +35,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("path", nargs="?", default=".", metavar="PATH")
     p.add_argument("--dry-run", action="store_true", help="show what would change; write nothing")
 
-    p = commands.add_parser("link", parents=[home_opt], help="link .claude/skills to .agents/skills")
+    p = commands.add_parser("link", parents=[home_opt], help="make .claude/skills and .agents/skills one folder")
     p.add_argument("path", nargs="?", default=".", metavar="PATH")
     p.add_argument("--migrate", action="store_true", help="move existing .claude/skills content first")
     p.add_argument("--dry-run", action="store_true", help="show what would change; write nothing")
@@ -66,9 +66,16 @@ def build_parser() -> argparse.ArgumentParser:
         s.add_argument("name", metavar="NAME")
         s.add_argument("--dry-run", action="store_true", help="show what would change; write nothing")
 
-    p = commands.add_parser("mcp", parents=[home_opt], help="generate Codex and agy MCP config from .mcp.json")
+    p = commands.add_parser("mcp", parents=[home_opt], help="give every tool the same project MCP servers")
     p.add_argument("path", nargs="?", default=".", metavar="PATH")
-    p.add_argument("--check", action="store_true", help="exit 1 if generated files are out of date")
+    one = p.add_mutually_exclusive_group()
+    one.add_argument("--check", action="store_true", help="exit 1 if generated files are out of date")
+    one.add_argument(
+        "--from",
+        dest="winner",
+        choices=("claude", "codex", "agy"),
+        help="whose definition wins where they differ; codex and agy also add their servers to .mcp.json",
+    )
     p.add_argument("--dry-run", action="store_true", help="print diffs; write nothing")
     p.add_argument(
         "--prune", action="store_true", help="delete servers in .agents/mcp_config.json that .mcp.json does not have"
@@ -133,6 +140,7 @@ def _dispatch(args: argparse.Namespace, dirs: UserDirs) -> int:
         prune=args.prune,
         show_secrets=args.show_secrets,
         dirs=dirs,
+        winner=args.winner,
     )
 
 

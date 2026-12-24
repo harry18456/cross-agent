@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from importlib.resources.abc import Traversable
 from pathlib import Path
 
-from xa import gitignore, instructions
+from xa import gitignore, instructions, mcp
 from xa.fsutil import (
     LINK_WORD,
     REMOVE_LINK_COMMAND,
@@ -694,4 +694,7 @@ def run_init(
     created += len(to_create)
     say(f"init: {created} file(s) {'to create' if dry_run else 'created'}, {len(skipped) + left} skipped.")
     say("Next: run `xa doctor` to check the setup.")
+    has_source = os.path.lexists(project / mcp.SOURCE_NAME)
+    if mcp.check_problems(project) if has_source else mcp.servers_without_source(project):
+        say("MCP: run `xa mcp` to give every tool the same servers.")
     return 0 if ok else 1

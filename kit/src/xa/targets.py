@@ -44,7 +44,7 @@ class TargetPlan:
     new: bytes | None = None  # None: the file should not exist
     refused: str | None = None
     warnings: list[str] = field(default_factory=list)
-    details: list[tuple[str, str]] = field(default_factory=list)  # ("replace" | "prune", server name)
+    details: list[tuple[str, str]] = field(default_factory=list)  # ("add" | "replace" | "prune", server name)
     mask: Callable[[str], str] | None = None  # hides secrets in printed diffs
     file_mode: int | None = None  # permissions for the written file (None: keep or default)
     diff_context: int = 3  # unchanged lines around each change in printed diffs
@@ -100,8 +100,8 @@ def read_target(tp: TargetPlan, show: Callable[[Path], str], root: Path, also: I
 
 _DONE = {"create": "created", "update": "updated", "delete": "deleted"}
 _WOULD = {"create": "would create", "update": "would update", "delete": "would delete", "unchanged": "unchanged"}
-_DETAIL_DONE = {"replace": "replaced", "prune": "pruned"}
-_DETAIL_WOULD = {"replace": "would replace", "prune": "would prune"}
+_DETAIL_DONE = {"add": "added", "replace": "replaced", "prune": "pruned"}
+_DETAIL_WOULD = {"add": "would add", "replace": "would replace", "prune": "would prune"}
 
 
 def _verb(tp: TargetPlan, action: str, remove: bool, verbs: dict[str, str], emptied: str, removed: str) -> str:
