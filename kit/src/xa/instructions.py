@@ -11,6 +11,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from xa import gitignore
 from xa.blocks import append_block
 from xa.fsutil import (
     TextDoc,
@@ -32,6 +33,7 @@ POINTER = f"@{AGENTS}"
 POINTER_PATHS = frozenset({AGENTS, f"./{AGENTS}"})
 HANDOFF = "HANDOFF.md"
 HANDOFF_HEADING = "## Handoff between agents"
+FOR_CLAUDE_ONLY = f"put the line {POINTER} at the top of {CLAUDE}"
 
 _HANDOFF_RULE = re.compile(r"^\d+\. (.*HANDOFF\.md.*)$", re.MULTILINE)
 _COMMENT_LINE = re.compile(r"^ {0,3}<!--((?:(?!-->).)*)-->\s*$")
@@ -160,6 +162,11 @@ def claude_reads_agents(project: Path) -> bool:
     return claude is not None and claude.parts.pointer
 
 
+def is_private(project: Path, rel: str) -> bool:
+    """git ignores rel but not AGENTS.md, so text that goes from one to the other goes into git."""
+    return gitignore.is_ignored(project, rel) and not gitignore.is_ignored(project, AGENTS)
+
+
 # --- the plan ---------------------------------------------------------------------------
 
 
@@ -220,6 +227,15 @@ def _stop(first: _File, second: _File, why: str, merge: str) -> XaError:
     return XaError(f"{first.shown} and {second.shown} {why}. Paste this to any agent:", details=[merge])
 
 
+def _private(rel: str, shared: bool) -> XaError:
+    """shared: AGENTS.md has text of its own, so it is no copy that git could ignore as well."""
+    ways = [f"keep the text for Claude Code only: {FOR_CLAUDE_ONLY};"] if rel == CLAUDE else []
+    ways += [] if shared else [f"keep the text out of git: add {AGENTS} to .gitignore too;"]
+    ways += [f"let git have the text: delete the rule that ignores {rel}."]
+    why = f"git ignores {rel} but not {AGENTS}, so its text may be private, and xa did not copy it"
+    return XaError(f"{why}. Choose one, then run xa init again:", details=ways)
+
+
 def _other_source(project: Path) -> _File | None:
     """GEMINI.md or Copilot's file, for a project without AGENTS.md and CLAUDE.md."""
     found = [f for rel in OTHER_SOURCES if (f := _read(project, rel)) is not None and f.parts.own]
@@ -254,21 +270,27 @@ def plan(project: Path, template: bytes) -> Plan:
         problem = link_as_text(file.rel, file.doc.text) if file is not None else None
         if problem is not None:
             raise XaError(problem)
-    section = handoff_section(template.decode("utf-8"))
+    template_text = template.decode("utf-8")
+    section = handoff_section(template_text)
+    # Before decision 0012 xa init left the template next to CLAUDE.md. Nobody wrote anything in it yet.
+    has_own = agents is not None and agents.parts.lines not in ([], _filled(template_text))
     if claude is None:
         source = _other_source(project) if agents is None else None
     else:
         source = claude if claude.parts.own and not claude.parts.pointer else None
 
+    # The same content plus the handoff rules is what a run leaves that could not write CLAUDE.md.
+    same = (source.parts.lines, source.parts.lines + _filled(section)) if source is not None else ()
+    if source is not None and (agents is None or agents.parts.lines not in same) and is_private(project, source.rel):
+        raise _private(source.rel, has_own)
+
     changes: list[Change] = []
     left: list[str] = []
-    if source is not None and (agents is None or not agents.parts.own):
+    if source is not None and not has_own:
         changes.append(_with_content_of(source, agents, section))
     elif agents is None:
         changes.append(Change(AGENTS, template))
     else:
-        # The same content plus the handoff rules is what a run leaves that could not write CLAUDE.md.
-        same = (source.parts.lines, source.parts.lines + _filled(section)) if source is not None else ()
         if source is not None and agents.parts.lines not in same:
             merge = f"Merge {CLAUDE} into {AGENTS}. Keep every rule. Where two rules disagree, ask me."
             merge += f" Then make {CLAUDE} a single line: {POINTER}"

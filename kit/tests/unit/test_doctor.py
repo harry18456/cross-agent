@@ -192,6 +192,23 @@ def test_the_fix_is_a_merge_when_xa_init_would_stop(home, project, run_xa):
     assert "Merge it into AGENTS.md, then make CLAUDE.md a single line: @AGENTS.md" in fix
 
 
+def test_the_fix_for_an_ignored_claude_md_does_not_share_its_text(home, project, run_xa):
+    good_project(project)
+    write(project / "CLAUDE.md", "Mine.\n")
+    write(project / ".gitignore", (project / ".gitignore").read_text(encoding="utf-8") + "CLAUDE.md\n")
+    _, findings = run(run_xa, project, "--no-global")
+    fix = next(f["fix"] for f in findings if f["code"] == "claude-md-shadows-agents-md")
+    assert "Merge" not in fix and "put the line @AGENTS.md at the top of CLAUDE.md" in fix
+
+
+def test_an_unreadable_gitignore_does_not_stop_the_check_of_claude_md(home, project, run_xa):
+    good_project(project)
+    write(project / "CLAUDE.md", "Mine.\n")
+    write(project / ".gitignore", b"\xff\xfe\xfa bad \x80\n")
+    _, findings = run(run_xa, project, "--no-global")
+    assert {"claude-md-shadows-agents-md", "gitignore-unreadable"} <= set(codes(findings))
+
+
 @pytest.mark.parametrize("rel", ["CLAUDE.local.md", ".claude/CLAUDE.md"])
 def test_xa_init_is_no_fix_for_the_other_claude_files(home, project, run_xa, rel):
     good_project(project)

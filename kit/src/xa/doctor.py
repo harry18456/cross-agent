@@ -175,6 +175,21 @@ def _is_user_claude_dir(folder: Path, home: Path) -> bool:
     return real is not None and same_path(folder, real)
 
 
+def _fix_for_claude_md(project: Path, path: Path, init_changes: set[str]) -> str:
+    """What to do about the project's own CLAUDE.md when it hides AGENTS.md."""
+    if instructions.CLAUDE in init_changes:
+        return f"Run `xa init`: CLAUDE.md becomes the line {instructions.POINTER}, and its content is in AGENTS.md."
+    link = instructions.link_as_text(instructions.CLAUDE, decode_for_display(path.read_bytes()))
+    if link is not None:
+        return link
+    try:
+        if instructions.is_private(project, instructions.CLAUDE):
+            return f"git ignores it, so its text may be private: {instructions.FOR_CLAUDE_ONLY}."
+    except XaError:
+        pass  # xa cannot read .gitignore: that has a finding of its own
+    return f"Merge it into AGENTS.md, then make CLAUDE.md a single line: {instructions.POINTER}"
+
+
 def _check_claude_md(project: Path, home: Path, claude: Path | None, init_changes: set[str]) -> list[Finding]:
     """CLAUDE.md files that stop Claude Code from reading AGENTS.md.
 
@@ -195,11 +210,7 @@ def _check_claude_md(project: Path, home: Path, claude: Path | None, init_change
                 continue
             fix = "Move its content into AGENTS.md (or .claude/rules/), then delete it."
             if folder == project and rel == instructions.CLAUDE:
-                fix = instructions.link_as_text(rel, decode_for_display(path.read_bytes())) or (
-                    f"Merge it into AGENTS.md, then make CLAUDE.md a single line: {instructions.POINTER}"
-                )
-                if rel in init_changes:
-                    fix = f"Run `xa init`: CLAUDE.md becomes the line {instructions.POINTER}, and its content is in AGENTS.md."
+                fix = _fix_for_claude_md(project, path, init_changes)
             out.append(
                 Finding(
                     "error",

@@ -7,6 +7,7 @@ import os
 import random
 import re
 import stat
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -239,6 +240,102 @@ def test_one_file_under_both_names_is_left_alone(home, project, tmp_path, run_xa
     assert code == 0
     assert {rel: after[rel] for rel in before} == before
     assert "one file" in out
+
+
+# --- a template that nobody filled in ---------------------------------------------------
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+@pytest.mark.parametrize("managed", ["", "\n" + block(body="For Codex.") + "\n"])
+def test_a_template_that_nobody_filled_in_is_no_content(home, project, run_xa, managed, newline):
+    # xa init left one next to CLAUDE.md before decision 0012.
+    template = (TEMPLATE + managed).replace("\n", newline)
+    write(project / "AGENTS.md", template.encode())
+    write(project / "CLAUDE.md", "# Rules\n\nUse tabs.\n")
+    assert run_xa("init", project)[0] == 0
+    assert text(project, "AGENTS.md") == f"# Rules\n\nUse tabs.\n\n{SECTION}\n{managed}".replace("\n", newline)
+    assert text(project, "CLAUDE.md") == POINTER
+    assert backups(home, project, "AGENTS.md") == [template.encode()]
+    agents_then_unchanged(run_xa, project)
+
+
+def test_a_template_with_one_line_filled_in_is_content(home, project, run_xa):
+    write(project / "AGENTS.md", TEMPLATE.replace("# <!-- TODO: project name -->", "# Shop"))
+    write(project / "CLAUDE.md", "# Rules\n")
+    before = (text(project, "AGENTS.md"), text(project, "CLAUDE.md"))
+    assert run_xa("init", project)[0] == 1
+    assert (text(project, "AGENTS.md"), text(project, "CLAUDE.md")) == before
+
+
+# --- text that git ignores --------------------------------------------------------------
+
+FOR_CLAUDE_ONLY = "put the line @AGENTS.md at the top of CLAUDE.md"
+
+
+@pytest.mark.parametrize("args", [(), ("--dry-run",)])
+@pytest.mark.parametrize("rel", ["CLAUDE.md", "GEMINI.md", ".github/copilot-instructions.md"])
+def test_text_that_git_ignores_does_not_go_into_a_file_that_git_sees(home, project, run_xa, rel, args):
+    write(project / rel, "# Rules\n\nPRIVATE-A\n")
+    write(project / ".gitignore", f"{rel}\n")
+    code, out, err = run_xa("init", project, *args)
+    assert code == 1
+    assert text(project, rel) == "# Rules\n\nPRIVATE-A\n"
+    assert not (project / "AGENTS.md").exists()
+    assert f"instructions: not done: git ignores {rel} but not AGENTS.md" in out
+    assert "add AGENTS.md to .gitignore too" in out
+    assert (FOR_CLAUDE_ONLY in out) == (rel == "CLAUDE.md")
+    assert "PRIVATE" not in out + err
+
+
+def test_ignored_text_next_to_a_shared_agents_md_is_not_to_be_merged(home, project, run_xa):
+    write(project / "CLAUDE.md", "PRIVATE-A\n")
+    write(project / "AGENTS.md", "# Team rules\n")
+    write(project / ".gitignore", "CLAUDE.md\n")
+    code, out, _ = run_xa("init", project)
+    assert code == 1
+    assert (text(project, "CLAUDE.md"), text(project, "AGENTS.md")) == ("PRIVATE-A\n", "# Team rules\n")
+    assert "Merge" not in out and "add AGENTS.md to .gitignore" not in out
+    assert FOR_CLAUDE_ONLY in out
+
+
+@pytest.mark.parametrize(
+    ("claude_text", "ignored", "agents_text"),
+    [
+        ("Mine.\n", "CLAUDE.md\nAGENTS.md\n", f"Mine.\n\n{SECTION}\n"),  # keep it out of git
+        ("Mine.\n", "", f"Mine.\n\n{SECTION}\n"),  # share it
+        ("@AGENTS.md\n\nMine.\n", "CLAUDE.md\n", TEMPLATE),  # keep it for Claude Code
+    ],
+)
+def test_every_way_out_for_ignored_text_works(home, project, run_xa, claude_text, ignored, agents_text):
+    write(project / "CLAUDE.md", claude_text)
+    write(project / ".gitignore", ignored)
+    assert run_xa("init", project)[0] == 0
+    assert text(project, "AGENTS.md") == agents_text
+    agents_then_unchanged(run_xa, project)
+
+
+@pytest.mark.parametrize("claude_text", [block() + "\n", "# Team rules\n"])
+def test_an_ignored_claude_md_gets_the_line_when_no_text_moves(home, project, run_xa, claude_text):
+    write(project / "CLAUDE.md", claude_text)
+    write(project / "AGENTS.md", "# Team rules\n")
+    write(project / ".gitignore", "CLAUDE.md\n")
+    assert run_xa("init", project)[0] == 0
+    assert text(project, "CLAUDE.md").startswith(POINTER)
+
+
+def test_the_repositorys_own_exclude_file_counts_too(home, git_repo, run_xa):
+    write(git_repo / "CLAUDE.md", "Mine.\n")
+    write(git_repo / ".git" / "info" / "exclude", "CLAUDE.md\n")
+    assert run_xa("init", git_repo)[0] == 1
+    assert not (git_repo / "AGENTS.md").exists()
+
+
+def test_a_tracked_claude_md_is_no_secret_whatever_the_rules_say(home, git, git_repo, run_xa):
+    write(git_repo / "CLAUDE.md", "Ours.\n")
+    write(git_repo / ".gitignore", "CLAUDE.md\n")
+    subprocess.run([git, "-C", str(git_repo), "add", "-f", "CLAUDE.md"], check=True, capture_output=True)
+    assert run_xa("init", git_repo)[0] == 0
+    assert text(git_repo, "AGENTS.md").startswith("Ours.\n")
 
 
 # --- the handoff rules --------------------------------------------------------------------
