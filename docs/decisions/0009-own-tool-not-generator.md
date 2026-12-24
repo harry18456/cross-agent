@@ -10,7 +10,7 @@
 1. 用這個 repo 的 `xa` 實作 `0002`、`0003`、`0008`。它只用 Python 標準函式庫。
 2. 不用 rulesync 或 ai-rulez 管理使用者層的檔案。
 3. xa 的安全設計：
-   - 只新增檔案、只改標記區塊，或改寫 xa 自己產生的檔。使用者手寫的檔案拒絕覆寫。
+   - 只新增檔案、只改標記區塊，或改寫 xa 自己產生的檔。使用者手寫的檔案拒絕覆寫。例外有兩個（2026-12-24，`0012`）：`xa init` 把 `CLAUDE.md` 的內容整份搬到 `AGENTS.md`；`xa mcp --from` 把 server 加進 `.mcp.json`。兩個都先備份。
    - 例外：`.agents/mcp_config.json` 不能放標記，歸屬規則見 `0008`。
    - 不在家目錄執行專案指令（`init`、`link`、`mcp`）。避免把全域的 `~/.claude/skills` 變成整個目錄的 junction。
    - 修改或刪除前備份到 `~/.agents/xa/backups/`。
