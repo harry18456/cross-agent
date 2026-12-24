@@ -25,15 +25,16 @@
 | [0009](0009-own-tool-not-generator.md) | 同步工具：用自己的小工具 xa，不用 rulesync | `0002`、`0003`、`0008` 的實作 | 已實作 |
 | [0010](0010-project-layer-first.md) | 範圍：以專案層為主，全域層選用 | 使用者的問題：影響全域還是專案 | 已實作 |
 | [0011](0011-trust-boundary.md) | 信任邊界：xa 用在你信任的 repo | 使用者的問題：這些處理都必要嗎 | 已決定 |
+| [0012](0012-any-existing-file-as-start.md) | 任何一個既有的檔案都能當起點 | 使用者的要求：有其中一個就可以 | 已決定 |
 
 ## 合起來的樣子
 
 | 要共用的東西 | 放在哪裡 | 四個工具怎麼讀到 |
 |---|---|---|
-| 專案規則與知識地圖 | 專案的 `AGENTS.md` | 直接讀 |
+| 專案規則與知識地圖 | 專案的 `AGENTS.md` | 直接讀。既有專案的 `CLAUDE.md` 用一行 `@AGENTS.md` 指過去（`0012`） |
 | 專案知識 | 專案的 `docs/` | 依 `AGENTS.md` 的地圖讀 |
 | 進行中的任務 | 專案根目錄的 `HANDOFF.md` | `handoff`、`resume` 兩個 skill，加上 `AGENTS.md` 的規則 |
-| 專案 skills | 專案的 `.agents/skills/` | Claude 經由 `.claude/skills` junction，其他直接讀 |
+| 專案 skills | 專案的 `.agents/skills/` 或 `.claude/skills/` | 另一個路徑是連結（`0012`） |
 | 專案 MCP server | 專案的 `.mcp.json` | Codex 與 `agy` 讀 `xa mcp` 產生的檔 |
 | 個人規則（選用，`0010`） | `~/.agents/instructions/shared.md` | `xa sync` 寫到四個工具各自的位置 |
 | 個人 skills（選用，`0010`） | `~/.agents/skills/` | Claude 經由單一 skill 的 junction，其他直接讀 |
