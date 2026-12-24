@@ -47,6 +47,11 @@ from xa.report import (
 AGY_MAX_BYTES = 24_000
 AGENTS_MD_MAX_LINES = 80  # decision 0001: AGENTS.md is a map, not the knowledge itself
 CLAUDE_FILES = ("CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md")
+# Skills folder as shown: (start of its finding codes, who reads it).
+SKILL_FOLDERS = {
+    project_mod.AGENTS_SKILLS: ("agents-skills", "Codex, agy and Copilot read project skills from it"),
+    project_mod.CLAUDE_SKILLS: ("claude-skills", "Claude Code reads project skills only from it"),
+}
 SKILLS_FIX_AT_HOME = (
     "Share user-level skills one at a time: `xa skills share NAME` (a Claude skill) or "
     "`xa skills link NAME` (a skill already in ~/.agents/skills)."
@@ -209,51 +214,59 @@ def _check_other_instructions(project: Path) -> list[Finding]:
     return out
 
 
-def _check_skill_dirs(project: Path, home: Path, at_home: bool) -> list[Finding]:
-    agents = project / ".agents" / "skills"
-    claude = project / ".claude" / "skills"
-    out = []
-    if not os.path.isdir(agents):
-        out.append(
+def _check_skill_dirs(project: Path, at_home: bool) -> list[Finding]:
+    """One folder holds the skills and the other is a link to it, or both have their own (project.skills_layout)."""
+    layout = "agents" if at_home else project_mod.skills_layout(project)
+    if layout == "both":
+        counts, _names = project_mod.compare_skills(project)
+        return [
             Finding(
-                "warning",
-                "agents-skills-missing",
-                ".agents/skills not found; Codex, agy and Copilot read project skills from it.",
-                SKILLS_FIX_AT_HOME if at_home else "Run `xa link`.",
-            )
-        )
-    state = entry_state(claude, agents)
-    if state == "missing":
-        out.append(
-            Finding(
-                "warning",
-                "claude-skills-missing",
-                ".claude/skills not found; Claude Code reads project skills only from it.",
-                SKILLS_FIX_AT_HOME if at_home else "Run `xa link`.",
-            )
-        )
-    elif state in ("dir", "file"):
-        out.append(
-            Finding(
-                "warning",
+                "info",
                 "claude-skills-not-linked",
-                f".claude/skills is a real {'folder' if state == 'dir' else 'file'}, not a link to "
-                f".agents/skills, so Claude Code sees different skills than the other tools.",
-                SKILLS_FIX_AT_HOME if at_home else "Run `xa link --migrate`.",
+                f".claude/skills and .agents/skills are both real folders: {counts}. Different copies are normal when "
+                "another tool generates one version per agent.",
+                "Nothing to do in that case. `xa link` lists the names.",
+            )
+        ]
+    real, link = project_mod.skill_sides(project, layout)
+    state = entry_state(link, real)
+    out = []
+    for folder, missing in ((real, not os.path.isdir(real)), (link, state == "missing")):
+        shown = rel_display(folder, project)
+        if missing:
+            out.append(
+                Finding(
+                    "warning",
+                    f"{SKILL_FOLDERS[shown][0]}-missing",
+                    f"{shown} not found; {SKILL_FOLDERS[shown][1]}.",
+                    SKILLS_FIX_AT_HOME if at_home else "Run `xa link`.",
+                )
+            )
+    shown = rel_display(link, project)
+    other = rel_display(real, project)
+    code = SKILL_FOLDERS[shown][0]
+    if state in ("dir", "file"):
+        fix = "Run `xa link`: it replaces the empty folder." if state == "dir" else "Move it away, then run `xa link`."
+        out.append(
+            Finding(
+                "warning",
+                f"{code}-not-linked",
+                f"{shown} is a real {'folder' if state == 'dir' else 'file'}, not a link to {other}, so Claude Code "
+                "sees different skills than the other tools.",
+                SKILLS_FIX_AT_HOME if at_home else fix,
             )
         )
     elif state in ("wrong", "broken"):
-        target = link_target_display(claude, project)
-        detail = "which does not exist" if state == "broken" else "not .agents/skills"
-        if not at_home and project_mod.left_by_a_move(claude) is not None:
+        target = link_target_display(link, project)
+        detail = "which does not exist" if state == "broken" else f"not {other}"
+        if not at_home and project_mod.left_by_a_move(link, real) is not None:
             fix = "Run `xa link`: it replaces the link."
         else:
-            fix = f"Remove the link ({REMOVE_LINK_COMMAND} .claude/skills)" + (
+            fix = f"Remove the link ({REMOVE_LINK_COMMAND} {shown})" + (
                 ", then share skills one at a time with `xa skills share NAME`." if at_home else ", then run `xa link`."
             )
-        out.append(
-            Finding("error", f"claude-skills-link-{state}", f".claude/skills is a {link_kind(claude)} to {target}, {detail}.", fix)
-        )
+        message = f"{shown} is a {link_kind(link)} to {target}, {detail}."
+        out.append(Finding("error", f"{code}-link-{state}", message, fix))
     return out
 
 
@@ -422,6 +435,15 @@ def _check_gitignore(project: Path, at_home: bool) -> list[Finding]:
         elif state == gitignore.UNIGNORED and repo.bang is not None:
             problem, fix = project_mod.unignored_text(entry, repo.bang)
             out.append(Finding("warning", "gitignore-entry-unignored", problem[:1].upper() + problem[1:], fix + untrack))
+    out.extend(
+        Finding(
+            "info",
+            "gitignore-ignores-skills",
+            f".gitignore lists {folder}, the folder that holds the skills, so `git add -A` skips new files in it.",
+            f"Remove the line for {folder} if the skills belong in the repo.",
+        )
+        for folder in ([] if at_home else project_mod.ignored_real_folders(project, lines))
+    )
     if gitignore.has_entry(lines, project_mod.OLD_HANDOFF_LINE):
         out.append(
             Finding(
@@ -489,7 +511,7 @@ def check_project(project: Path, home: Path, dirs: UserDirs | None = None) -> li
         *([] if at_home else spelling_findings("agents-md-case", project, "", "AGENTS.md", "the tools do not read it")),
         *_check_claude_md(project, home, claude),
         *_check_other_instructions(project),
-        *_check_skill_dirs(project, home, at_home),
+        *_check_skill_dirs(project, at_home),
         *_check_skills(project),
         *_check_leftovers(project),
         *_check_gitignore(project, at_home),

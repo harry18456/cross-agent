@@ -108,13 +108,13 @@ def test_link_replaces_empty_real_folder(home, project, run_xa):
     assert fsutil.points_to(claude(project), agents(project))
 
 
-def test_link_refuses_non_empty_folder_without_migrate(home, project, run_xa):
+def test_link_moves_no_skill_without_migrate(home, project, run_xa):
+    # Decision 0012: the other side becomes the link (see test_skill_layouts).
     make_skill(claude(project), "demo")
-    before = tree_snapshot(project)
-    code, _, err = run_xa("link", project)
-    assert code == 2
-    assert "--migrate" in err
-    assert tree_snapshot(project) == before
+    before = tree_snapshot(claude(project))
+    assert run_xa("link", project)[0] == 0
+    assert tree_snapshot(claude(project)) == before
+    assert not fsutil.is_link(claude(project))
 
 
 def test_link_refuses_file_in_place_of_folder(home, project, run_xa):
@@ -282,14 +282,15 @@ def test_init_creates_missing_project_folder(home, tmp_path, templates):
     assert (target / "AGENTS.md").is_file()
 
 
-def test_init_reports_link_problem_but_keeps_other_work(home, project, templates, capsys):
-    make_skill(claude(project), "demo")
+def test_init_reports_link_problem_but_keeps_other_work(home, project, templates, tmp_path, capsys):
+    (tmp_path / "elsewhere").mkdir()
+    make_link(claude(project), tmp_path / "elsewhere")
     code = project_mod.run_init(home, project, template_dir=templates)
     out = capsys.readouterr().out
     assert code == 1
     assert (project / "AGENTS.md").is_file()
     assert (project / ".gitignore").is_file()
-    assert "--migrate" in out
+    assert "link: not done: .claude/skills is a wrong " in out
 
 
 def test_init_refuses_template_paths_leaving_project(home, project, templates, tmp_path):
@@ -897,9 +898,10 @@ def test_link_dry_run_keeps_the_leftover(home, project, run_xa):
     assert leftover.is_dir()
 
 
-def test_refused_link_keeps_the_leftover(home, project, run_xa):
+def test_refused_link_keeps_the_leftover(home, project, tmp_path, run_xa):
     leftover = _shared_leftover(project)
-    make_skill(claude(project), "own")  # a real .claude/skills with content: needs --migrate
+    (tmp_path / "elsewhere").mkdir()
+    make_link(claude(project), tmp_path / "elsewhere")
     code, _, err = run_xa("link", project)
     assert code == 2
     assert leftover.is_dir() and "xa link" in err

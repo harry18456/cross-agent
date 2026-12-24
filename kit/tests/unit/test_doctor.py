@@ -193,13 +193,20 @@ def test_missing_skill_folders_are_warnings(home, project, run_xa):
     assert level_of(findings, "claude-skills-missing") == "warning"
 
 
-def test_real_claude_skills_folder_is_a_warning(home, project, run_xa):
+@pytest.mark.parametrize("kind", ["empty folder", "file"])
+def test_a_claude_skills_that_is_no_link_is_a_warning(home, project, run_xa, kind):
+    # A real folder with skills of its own is info: see test_skill_layouts.
     good_project(project)
     fsutil.remove_link(project / ".claude" / "skills")
-    make_skill(project / ".claude" / "skills", "other")
+    if kind == "file":
+        write(project / ".claude" / "skills", "x")
+    else:
+        (project / ".claude" / "skills").mkdir()
     code, findings = run(run_xa, project, "--no-global")
     assert code == 0
     assert level_of(findings, "claude-skills-not-linked") == "warning"
+    fix = next(f["fix"] for f in findings if f["code"] == "claude-skills-not-linked")
+    assert fix == ("Move it away, then run `xa link`." if kind == "file" else "Run `xa link`: it replaces the empty folder.")
 
 
 def test_wrong_and_broken_claude_skills_links_are_errors(home, project, tmp_path, run_xa):

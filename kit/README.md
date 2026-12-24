@@ -81,11 +81,11 @@ uv run --project kit xa --help
 
 建立共用的專案結構。PATH 預設是目前目錄。專案已經有的檔案就是起點，xa 補上缺的那一邊（決策 `0012`）。
 
-1. 複製模板的兩個 skill 到 `.agents/skills/`：`handoff` 與 `resume`。已存在的檔一律跳過，並列出來。
+1. 複製模板的兩個 skill（`handoff` 與 `resume`）到放 skill 的資料夾。哪一個是放 skill 的資料夾，見 `xa link` 的表；兩個都是時各放一份。已存在的檔一律跳過，並列出來。
 2. 整理指示檔 `AGENTS.md` 與 `CLAUDE.md`。見下面的「指示檔」。
-3. 確保 repo 的 `.gitignore` 忽略 `HANDOFF.md` 與 `.claude/skills`。還沒忽略的，才補上 `/HANDOFF.md` 或 `.claude/skills`。
+3. 確保 repo 的 `.gitignore` 忽略 `HANDOFF.md`，以及做成連結的那個 skill 資料夾（`.claude/skills` 或 `.agents/skills`）。還沒忽略的，才補上那一行。放實體檔案的資料夾不會加進去。
    - 只寫在 `.git/info/exclude` 或全域 excludes 檔的規則不算，因為隊友的 clone 沒有它們。
-   - 明確的 `!` 規則（例如 `!HANDOFF.md`、`!/HANDOFF.md`、`!.claude/skills/`）不補，但印出 warning：規則在哪個檔的第幾行、`git add -A` 會把交接內容或 skill 副本提交進去，以及修法（在那一行後面加上 `/HANDOFF.md` 或 `.claude/skills`）。
+   - 明確的 `!` 規則（例如 `!HANDOFF.md`、`!/HANDOFF.md`、`!.claude/skills/`）不補，但印出 warning：規則在哪個檔的第幾行、`git add -A` 會把交接內容或 skill 副本提交進去，以及修法（在那一行後面加上該有的那一行）。
    - 其他 `!` 規則不是針對這個路徑的決定，例如 allowlist 型的 `*`、`!*/`、`!*.md`，或寫上層資料夾的 `!.claude/`。這時照「沒有忽略」處理，在檔尾補上 xa 的行。git 以最後一條規則為準，所以補上的行會生效（實測，Git for Windows 2.45.1）。
    - 第一次執行就做出最後的決定：連結建立前後的判斷相同。第二次執行不再改 `.gitignore`，`--dry-run` 的預測和實際執行一致。
    - 判斷方式見「git 是否忽略」。
@@ -138,17 +138,27 @@ uv run --project kit xa --help
 
 ### `xa link [PATH] [--migrate]`
 
-讓 Claude Code 看到 `.agents/skills`。
+讓四個工具看到同一份 skill。Claude Code 只讀 `.claude/skills`，其他三個工具讀 `.agents/skills`。所以一個是實體資料夾，另一個是指向它的連結。哪一個是實體，看專案裡已經有什麼：
 
-- 建立 `.agents/skills`。
-- 把 `.claude/skills` 做成指向 `.agents/skills` 的連結：Windows 是 junction，其他系統是 symlink。
-  - Linux 與 macOS 的 symlink 存相對路徑（`../.agents/skills`），專案搬移或改名後仍然有效。規則見「連結的寫法」。
+| 專案裡有什麼 | `xa link` 怎麼做 | `.gitignore` 該忽略的 |
+|---|---|---|
+| 只有 `.agents/skills/`，或兩個都沒有 | `.claude/skills` 做成連結，指向 `.agents/skills` | `.claude/skills` |
+| 只有 `.claude/skills/` | `.agents/skills` 做成連結，指向 `.claude/skills`。不搬檔案 | `.agents/skills` |
+| 兩個都是有內容的資料夾 | 都不動，結束代碼是 0。印出數量，再列出只在一邊的 skill 與內容不同的 skill | 都不忽略 |
+
+- 空的資料夾當成沒有。
+- 兩個資料夾都有內容時，同名但內容不同可能是正常的：有些工具替每個 agent 產生不同的版本。要集中到 `.agents/skills/` 時，先合併不同的 skill，再執行 `xa link --migrate`。
+- `.gitignore` 由 `xa init` 補，`xa link` 不改它。clone 之後要執行一次 `xa link`，因為連結不在 git 裡。
+- 連結在 Windows 是 junction，其他系統是 symlink。
+  - Linux 與 macOS 的 symlink 存相對路徑（例如 `../.agents/skills`），專案搬移或改名後仍然有效。規則見「連結的寫法」。
   - 已經正確的連結（相對或絕對）不會重建。
-- `.claude/skills` 是失效的連結、而且記錄的目標以 `.agents/skills` 結尾時（通常是專案搬移或改名後留下的 junction），移除它並建立正確的連結，印出舊連結指向哪裡。不需要備份：連結裡沒有內容。其他錯誤或失效的連結仍然拒絕。
+- 該做成連結的那一邊是失效的連結、而且記錄的目標以另一邊的路徑結尾時（通常是專案搬移或改名後留下的 junction），移除它並建立正確的連結，印出舊連結指向哪裡。不需要備份：連結裡沒有內容。其他錯誤或失效的連結仍然拒絕。
 - 錯誤訊息裡移除連結的指令依系統而定：Windows 是 `rmdir`，Linux 與 macOS 是 `unlink`（`rmdir` 不能移除 symlink）。
 - `link` 與 `doctor` 用同樣的方式顯示錯誤連結的目標：在專案內是相對路徑，在專案外是絕對路徑。
 - `.claude` 與 `.agents` 是同一個資料夾，或一個在另一個裡面時，拒絕。
-- `.claude/skills` 是有內容的真目錄時，需要加 `--migrate`。
+- `--migrate`：把 `.claude/skills/` 的 skill 搬到 `.agents/skills/`，再把 `.claude/skills` 做成連結。只在你要集中到 `.agents/skills/` 時才需要。
+  - `.agents/skills` 已經是指向 `.claude/skills` 的連結時，先移除那個連結。
+  - `.gitignore` 有 `.agents/skills` 那一行時，搬完後刪掉它，再執行 `xa init` 補上 `.claude/skills`。`xa doctor` 會提醒。
 - `--migrate` 先檢查全部。有同名但內容不同的 skill、散落的檔案，或要跨磁碟搬移，就整個中止，不改任何東西。
 - 搬移用 rename，不會「先複製再刪除」。每完成一步就印出來。
 - 和 `.agents/skills` 內容相同的 skill，會隨 `.claude/skills` 一起 rename 進備份。
@@ -256,7 +266,11 @@ codex exec -c 'projects={"<絕對路徑>"={trust_level="trusted"}}' \
 - `AGENTS.md`：超過 24,000 bytes 是 error；超過 80 行是 warning。
 - `AGENTS.md` 的引用：行首的 `@path` 或 `@[...](...)`，以及程式碼以外、檔案確實存在的 `@path`，都是 warning。Claude Code 會展開它們，其他工具不會。`@~/` 開頭的路徑從 home 算起。`@` 後面是資料夾時不算。
 - 根目錄的檔名和 `AGENTS.md` 只差大小寫時（例如 `Agents.md`）發 warning（`agents-md-case`）：Windows 與 macOS 讀得到，Linux 讀不到，請改名。`.agents/skills/<名稱>/` 裡只差大小寫的 `SKILL.md` 也一樣（`skill-md-case`）。用 `os.listdir` 的名稱比對；兩種寫法同時存在時，請合併成一個。
-- `.gitignore`：repo 的 `.gitignore` 沒有忽略 `HANDOFF.md` 或 `.claude/skills` 時發 warning。只寫在 `.git/info/exclude` 或全域 excludes 檔的規則不算。
+- skill 資料夾：兩個方向的連結都算正確（見 `xa link` 的表）。
+  - 缺一邊時發 warning（`agents-skills-missing`、`claude-skills-missing`）。連結錯誤或失效時發 error（`claude-skills-link-wrong`、`agents-skills-link-broken` 等）。
+  - 兩個都是有內容的資料夾時發 info（`claude-skills-not-linked`），附上數量。
+- `.gitignore`：repo 的 `.gitignore` 沒有忽略 `HANDOFF.md` 或做成連結的 skill 資料夾時發 warning。只寫在 `.git/info/exclude` 或全域 excludes 檔的規則不算。
+  - `.gitignore` 有一行寫的是放實體檔案的 skill 資料夾時發 info（`gitignore-ignores-skills`）：`git add -A` 會跳過裡面的新檔。那一行通常是另一個方向留下的。xa 不刪除它。
   - `.gitignore` 用明確的 `!` 規則取消忽略時發 warning（`gitignore-entry-unignored`），內容同 `init` 的 warning：規則的位置、後果與修法。
   - 萬用字元或上層資料夾的 `!` 規則照「沒有忽略」回報，並指出決定結果的那一行。
   - 規則在 `.gitignore` 裡，但檔案已被 git 追蹤時，規則沒有作用，發 warning（`gitignore-entry-tracked`），建議 `git rm --cached HANDOFF.md`（資料夾加 `-r`）。磁碟上的檔會保留。
@@ -265,7 +279,7 @@ codex exec -c 'projects={"<絕對路徑>"={trust_level="trusted"}}' \
 - `.claude/` 內有殘留的 `.skills.xa-old-*` 資料夾時發 warning（見 `xa link`）。doctor 只回報，不刪除。
 - `.agents/skills/` 裡兩個資料夾的名稱只差大小寫時（例如 `Demo` 與 `demo`）發 warning（`skill-name-case`）：Windows 與 macOS 把它們當成同一個資料夾，checkout 後只剩一個。用 `os.listdir` 的實際名稱比對，只比較 A 到 Z 的大小寫。
 - `.agents/skills/<名稱>/SKILL.md` 本身是 symlink 時發 warning（`skill-md-symlink`）：Codex 不列出這個 skill（研究 `23` §4.2，實測，Linux），作業系統卻讀得到，所以不容易發現。修法：把 `SKILL.md` 換成一般檔，或改成連結整個 skill 資料夾。xa 不讀連結指向的檔。
-- `.claude/skills` 是專案搬移後留下的失效連結（目標以 `.agents/skills` 結尾）時，建議 `xa link`，它會換掉連結。
+- skill 資料夾的連結是專案搬移後留下的失效連結時，建議 `xa link`，它會換掉連結。
 - `.codex/config.toml` 等檔的巢狀太深（見 `xa mcp`）時，回報無法解析，照樣印出其他發現。
 - `AGENTS.md` 的 `@` 後面是網路路徑（`\\server\share\...`、`//server/...` 等）時發 warning，而且不檢查它：在 Windows 上，開啟這種路徑可能把你的登入資訊（NTLM hash）送給那台機器。
   - 只看 `@` 後面的文字本身（`~/` 開頭時看展開後的路徑）。專案或 `--home` 本身在網路路徑上時（例如 `\\wsl.localhost\...`），相對的 `@docs/style.md` 不算網路位置，照一般的引用檢查。
@@ -373,9 +387,9 @@ NAME 必須和磁碟上的名稱完全相同。只差在大小寫（A 到 Z）�
 `init` 與 `doctor`：repo 的 `.gitignore` 有沒有忽略它？只有 `.gitignore` 會跟著 clone，所以 `.git/info/exclude` 與全域 excludes 檔不算。
 
 - 在暫存資料夾建立一個空的 git repo（不用模板），只複製從 repo 根目錄到專案路徑上的 `.gitignore`，在那裡執行 `git check-ignore --no-index -v`。所以 `.git/info/exclude`、全域 excludes 檔、repo 的 config 都不影響結果，連結存不存在也不影響。指向 repo 外的 `.gitignore` 與連結不複製。
-- 連結 `.claude/skills` 用兩種角度問：當成資料夾（Windows 的 git 把 junction 當成資料夾），也當成檔案（Linux 與 macOS 的 git 把 symlink 當成檔案）。兩種都忽略才算已忽略。
+- 做成連結的 skill 資料夾（`.claude/skills` 或 `.agents/skills`）用兩種角度問：當成資料夾（Windows 的 git 把 junction 當成資料夾），也當成檔案（Linux 與 macOS 的 git 把 symlink 當成檔案）。兩種都忽略才算已忽略。
   - 所以結尾有 `/` 的 `.claude/skills/` 不算涵蓋它，經由上層資料夾（例如 `.claude/`）才算。原因（實測，Git for Windows 2.45.1）：同一條規則在 Windows 有效，在 Linux 與 macOS 無效，隊友會把連結提交上去。
-- 明確的 `!` 規則：去掉開頭的 `!`、開頭的 `/`、結尾的 `/` 之後，不含 `*`、`?`、`[`，而且就是該路徑（`HANDOFF.md` 或 `.claude/skills`）。不含 `/` 的規則用檔名比對，例如 `!HANDOFF.md`。只有這種規則算明確取消忽略：`init` 不補但發 warning，`doctor` 發 warning。
+- 明確的 `!` 規則：去掉開頭的 `!`、開頭的 `/`、結尾的 `/` 之後，不含 `*`、`?`、`[`，而且就是該路徑（例如 `HANDOFF.md` 或 `.claude/skills`）。不含 `/` 的規則用檔名比對，例如 `!HANDOFF.md`。只有這種規則算明確取消忽略：`init` 不補但發 warning，`doctor` 發 warning。
 - 其他 `!` 規則（萬用字元、上層資料夾）算「沒有忽略」：`init` 在檔尾補上 xa 的行，`doctor` 照同樣的方式回報。
   - 例外：比專案根目錄更深的 `.gitignore`（例如 `.claude/.gitignore`）裡的 `!` 規則。git 先看較深的檔，補在根目錄的行壓不過它，所以算明確取消忽略，只回報。
 - 沒有忽略的路徑，另外用 `git ls-files` 問是否已被追蹤。已追蹤時，`doctor` 與 `mcp` 一次列出要加的行與 `git rm --cached`。
