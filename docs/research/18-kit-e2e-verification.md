@@ -457,7 +457,7 @@ agy -p <prompt> --output-format stream-json --settings '{"permissions":{"allow":
 
 ### 7.6 第 3 批的補充實測：Codex 設定檔的寫法
 
-xa 第 3 批修正（commit `b2f96e6`）實作時，用 Codex 0.178.0 與暫存的 `CODEX_HOME` 實測。只執行 `codex mcp list`，沒有呼叫模型。
+xa 第 3 批修正（commit `a21a7d1`）實作時，用 Codex 0.178.0 與暫存的 `CODEX_HOME` 實測。只執行 `codex mcp list`，沒有呼叫模型。
 
 | 寫法 | 結果（實測） |
 |---|---|
@@ -469,7 +469,7 @@ xa 第 3 批修正（commit `b2f96e6`）實作時，用 Codex 0.178.0 與暫存�
 | 只有 `[mcp_servers.ghost.tools.t]`，沒有 `ghost` 的定義 | 失敗：`failed to load bootstrap configuration`、`invalid transport in mcp_servers.ghost`，結束碼 1 |
 | 同上，但使用者層定義了 `ghost` | 可以用。Codex 疊加使用者層與專案層的設定 |
 
-xa 的對應（`b2f96e6`）：
+xa 的對應（`a21a7d1`）：
 
 - §7.5 第 1、2 點已處理：`xa mcp` 的信任提醒改成 `[projects.'<路徑>']` 表格，路徑是實際 Codex home 的 `config.toml`。第 2 行說明核准表的寫法。
 - xa 允許區塊外的核准表。某個 server 以前由 xa 產生、現在不再產生，區塊外卻還留著它的 `tools` 表格時，xa 拒絕寫入。

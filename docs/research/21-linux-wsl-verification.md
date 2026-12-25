@@ -3,7 +3,7 @@
 - 日期：2026-12-19
 - 執行者：一位子 agent 執行，主 agent 對照程式碼抽查後整理
 - 目的：xa 之前只在 Windows 測過。這份紀錄補上 Linux 的行為：symlink、檔案權限、路徑處理。
-- 受測版本：commit `b2f96e6` 的 `kit/`
+- 受測版本：commit `a21a7d1` 的 `kit/`
 - 範圍：只執行 xa 自己。沒有啟動任何 agent，沒有呼叫模型。
 
 ## 0. 重點
@@ -163,7 +163,7 @@ Linux 區分檔名的大小寫。下列是實測到的行為：
 
 修正後，實作的子 agent 在同一個 WSL 重跑單元測試（Python 3.12.3，離線）：947 passed、17 skipped、0 failed。這次沒有收集端到端測試。ruff 與 uv 相關的測試被跳過，原因是離線環境缺少套件快取。
 
-之後的一批（`c14d02a`，全域路徑）由實作的子 agent 在同一個 WSL 重跑：1080 passed、19 skipped、0 failed（Python 3.12.3，離線）。
+之後的一批（`7d9f5f1`，全域路徑）由實作的子 agent 在同一個 WSL 重跑：1080 passed、19 skipped、0 failed（Python 3.12.3，離線）。
 
 最後一次修正（`SKILL.md` 的相對 symlink，見 `0011` 的驗證）由主 agent 在同一個 WSL 重跑：1086 passed、19 skipped、0 failed（Python 3.12.3，離線，家目錄指到 `/tmp` 底下的暫存資料夾）。真實 symlink 的兩個測試都有執行：相對連結被拒絕，絕對連結照常搬移。
 
@@ -188,4 +188,4 @@ Linux 區分檔名的大小寫。下列是實測到的行為：
 ## 9. 來源
 
 - 本機實測，2026-12-19，WSL2 `Ubuntu-24.04`。紀錄檔留在這台機器的暫存區，沒有放進 repo。
-- 位置欄的行號對應 commit `b2f96e6`。
+- 位置欄的行號對應 commit `a21a7d1`。

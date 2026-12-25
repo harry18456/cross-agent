@@ -75,7 +75,7 @@
 
 ## 驗證
 
-- `xa sync` 的單元測試（暫存的 home）：`kit/src/xa/sync.py`、`kit/tests/unit/test_sync.py`（commit `5261ffd`）。
+- `xa sync` 的單元測試（暫存的 home）：`kit/src/xa/sync.py`、`kit/tests/unit/test_sync.py`（commit `9c6fcf2`）。
 - `xa sync` 本身沒有在真的 home 執行過。依 `0010`，全域層是選用。
 - `16` C8（已實測）：Copilot CLI 讀 `$COPILOT_HOME/copilot-instructions.md`。
 - `19`（已實測）：`agy` 1.6.0 讀 `~/.gemini/config/AGENTS.md`，模型答對探針。

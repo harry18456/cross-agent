@@ -67,7 +67,7 @@ Linux 與 macOS 沒有 junction，xa 在這兩個系統建立 symlink。本檔�
 
 ## 驗證
 
-- `xa skills` 的單元測試（暫存的 home）：`kit/src/xa/skills.py`、`kit/tests/unit/test_skills.py`（commit `5261ffd`）。
+- `xa skills` 的單元測試（暫存的 home）：`kit/src/xa/skills.py`、`kit/tests/unit/test_skills.py`（commit `9c6fcf2`）。
 - 專案層的 `.claude/skills` junction 由 `xa init` 建立，E2 已實測（`18` §4）。`xa skills share` 沒有在真的 home 執行過。
 - `16` C5（已實測）：專案層的 `.claude/skills` junction 不會讓 Copilot CLI 重複列出 skill。
 - `16` §1.4（已實測）：設了 `COPILOT_HOME` 時，Copilot CLI 不讀 `~/.agents/skills/`。這是上面列的風險。
