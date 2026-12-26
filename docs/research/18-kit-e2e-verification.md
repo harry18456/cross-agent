@@ -56,6 +56,7 @@
 | `test_e4_claude_both_files.py` | E4 |
 | `test_e5_mcp.py` | E5。MCP server 用 `kit/tests/fixtures/mcp_probe_server.py`（另一個 agent 寫的 fixture） |
 | `test_e6_zh_tw.py` | E6。沙盒用 kit 的 `xa init` 建立 |
+| `test_e7_guide.py` | E7：`xa guide`。2026-12-26 加入，做法與結果在決策 [0013](../decisions/0013-guide-command-for-setup.md) |
 | `pricing_project.py`、`fixtures/` | E3、E6 的小專案、prompt、第 1、2 步的參考程式、E6 的中文交接檔 |
 | `hidden/check_pricing.py` | E3、E6 的隱藏檢查。agent 看不到 |
 

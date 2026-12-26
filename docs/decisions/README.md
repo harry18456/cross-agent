@@ -26,6 +26,7 @@
 | [0010](0010-project-layer-first.md) | 範圍：以專案層為主，全域層選用 | 使用者的問題：影響全域還是專案 | 已實作 |
 | [0011](0011-trust-boundary.md) | 信任邊界：xa 用在你信任的 repo | 使用者的問題：這些處理都必要嗎 | 已決定 |
 | [0012](0012-any-existing-file-as-start.md) | 任何一個既有的檔案都能當起點 | 使用者的要求：有其中一個就可以 | 已實作 |
+| [0013](0013-guide-command-for-setup.md) | 設定的引導：`xa guide` 印出給 agent 的步驟 | 使用者的問題：`xa init` 之後，能不能讓 agent 帶著完成設定 | 已實測 |
 
 ## 合起來的樣子
 
