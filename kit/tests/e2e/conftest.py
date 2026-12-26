@@ -9,7 +9,7 @@ minutes. Run from the repo root, for example:
 Optional environment variables:
     XA_E2E_LOG_DIR       where raw output, calls.jsonl and snapshots go
     XA_E2E_KEEP=1        keep sandboxes instead of deleting them
-    XA_E2E_PYTHON        a Python that has pytest, for the sandboxes (default: a fresh uv venv)
+    XA_E2E_PYTHON        a Python that has pytest, for the sandboxes (default: a fresh uv venv); E7 installs xa in it
     XA_E2E_CLAUDE_MODEL  default "sonnet"; XA_E2E_CODEX_MODEL and XA_E2E_AGY_MODEL default to the CLI's own default
 
 Each `claude -p` run leaves a folder named like *xa-e2e-* under
