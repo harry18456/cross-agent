@@ -23,3 +23,7 @@
 全域層是選用，只放個人偏好：個人規則寫一份，用 `xa sync` 寫到四個工具各自的位置；個人 skills 用 `xa skills` 共用。
 
 `xa` 是這個 repo 裡的小工具。它建立上面的結構、檢查漂移、同步個人規則與 skills。
+
+## 授權
+
+MIT。全文在 [LICENSE](LICENSE)。

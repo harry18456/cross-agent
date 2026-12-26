@@ -4,6 +4,7 @@ dynamic = ["version"]
 description = "Share instructions, skills and MCP settings across Claude Code, Codex CLI, agy and Copilot CLI."
 readme = "README.md"
 requires-python = ">=3.11"
+license = "MIT"
 dependencies = []
 
 [project.scripts]
