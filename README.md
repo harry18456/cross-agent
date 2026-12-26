@@ -1,31 +1,35 @@
 # cross-agent
 
-研究與工具：讓工程師在 Claude Code、Codex CLI、Antigravity CLI（`agy`）、GitHub Copilot CLI 之間切換時，共用知識與 context。
+English | [繁體中文](README.zh-TW.md)
 
-| 想做的事 | 看哪裡 |
+Research and tools that let engineers share knowledge and context when they switch between Claude Code, Codex CLI, Antigravity CLI (`agy`) and GitHub Copilot CLI.
+
+| Looking for | Go to |
 |---|---|
-| 看研究結果 | [docs/README.md](docs/README.md) |
-| 看做了哪些決定、為什麼 | [docs/decisions/README.md](docs/decisions/README.md) |
-| 在自己的專案使用 | [kit/README.md](kit/README.md) |
+| The research | [docs/README.md](docs/README.md) |
+| What was decided, and why | [docs/decisions/README.md](docs/decisions/README.md) |
+| How to use it in your own project | [kit/README.md](kit/README.md) |
 
-## 做法摘要
+These three pages are in Traditional Chinese.
 
-以專案層為主。隊友 clone 這個 repo 時也需要的東西，都放在專案裡（`0010`）：
+## How it works
 
-1. 專案規則與知識地圖寫在根目錄的 `AGENTS.md`。四個工具都讀它。既有的 `CLAUDE.md` 改成一行 `@AGENTS.md`。
-2. 專案知識寫在 `docs/`，跟程式碼一起 review。
-3. 換 agent 前，用 `handoff` skill 在 repo 根目錄寫 `HANDOFF.md`。下一個 agent 用 `resume` skill 接手。
-4. skills 放在 `.agents/skills/`。Claude Code 經由 `.claude/skills` 這個連結看到它們。專案原本只有 `.claude/skills/` 時，連結的方向相反，不用搬檔案。
-5. 專案的 MCP server 寫在 `.mcp.json`。`xa mcp` 產生 Codex 與 `agy` 的設定。
+The project layer comes first: everything a teammate needs after cloning the repo lives in the project itself (decision [0010](docs/decisions/0010-project-layer-first.md)).
 
-專案已經有其中一種檔時，xa 從它開始，補上缺的那一邊。兩邊不同時 xa 不猜，由你選（`0012`）。
+1. `AGENTS.md` at the repo root holds the project's rules and a map of its knowledge. All four tools read it. An existing `CLAUDE.md` becomes one line, `@AGENTS.md`.
+2. Project knowledge lives in `docs/` and is reviewed together with the code.
+3. Before you switch agents, the `handoff` skill writes `HANDOFF.md` at the repo root. The next agent picks up the work with the `resume` skill.
+4. Skills live in `.agents/skills/`. Claude Code sees them through a link, `.claude/skills`. If a project only has `.claude/skills/`, the link points the other way and no files move.
+5. The project's MCP servers are listed in `.mcp.json`. `xa mcp` generates the settings for Codex and `agy` from it.
 
-在專案執行 `xa init` 之後，對任何一個 agent 說：「執行 `xa guide`，照它帶我完成設定」。agent 會從專案的檔案找答案，其餘的一次問你一題，填完 `AGENTS.md`（`0013`）。
+If a project already has one of these files, xa starts from it and adds the missing side. If the two sides differ, xa does not guess: you choose (decision [0012](docs/decisions/0012-any-existing-file-as-start.md)).
 
-全域層是選用，只放個人偏好：個人規則寫一份，用 `xa sync` 寫到四個工具各自的位置；個人 skills 用 `xa skills` 共用。
+After you run `xa init` in a project, tell any agent: "Run `xa guide` and follow it with me." The agent looks for answers in the project's files, asks you about the rest one question at a time, and fills in `AGENTS.md` (decision [0013](docs/decisions/0013-guide-command-for-setup.md)).
 
-`xa` 是這個 repo 裡的小工具。它建立上面的結構、檢查漂移、同步個人規則與 skills。
+The global layer is optional and holds only personal preferences. You write your personal rules once, and `xa sync` copies them to where each of the four tools reads them. `xa skills` shares your personal skills.
 
-## 授權
+`xa` is the small command-line tool in this repo. It sets up the structure above, checks it for drift, and syncs personal rules and skills.
 
-MIT。全文在 [LICENSE](LICENSE)。
+## License
+
+MIT. The full text is in [LICENSE](LICENSE).
