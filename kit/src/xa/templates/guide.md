@@ -10,11 +10,12 @@ If you are the agent: work through the steps below with the user.
 ## Steps
 
 1. **Check the layout.** Run `xa doctor --no-global`. When `AGENTS.md` is missing, show the user the output of `xa init --dry-run`, and run `xa init` once they agree. Then do what the `fix:` lines say. Done when doctor reports no error.
-2. **Take answers from the project first.** Look for the answer to each TODO in the README, the package manifests, the CI files and the source tree. Run every command before you write it down, and write down only commands that worked. Ask first when a command deploys, deletes data or costs money. Done when no file can answer the TODOs that are left. In an empty project, go straight to step 3.
+2. **Take answers from the project first.** Look for the answer to each TODO in the README, the package manifests, the CI files and the source tree. Take each command as these files write it: `AGENTS.md` is for every teammate, and they do not have the user's personal rules and tools. Run it before you write it down, and write down only commands that worked. Ask first when a command deploys, deletes data or costs money. Done when no file can answer the TODOs that are left. In an empty project, go straight to step 3.
 3. **Ask the user for the rest, one question per message.** Put your suggestion first, and offer "not decided yet" as an answer. Ask before you research: the answer often makes the research unnecessary. Leave out what the files already answer. Ask in this order:
-   - **Name.** Is the folder name final? To rename the folder, the user closes every agent in it, renames it, and runs `xa link` in the renamed folder.
+   - **Name**, only while the title in `AGENTS.md` has a `TODO`. Is the folder name final? To rename the folder, the user closes every agent in it, renames it, and runs `xa link` in the renamed folder.
    - **Purpose.** What does it do, and for whom?
-   - **First version.** What is the smallest version that is useful? Then suggest the simplest language and framework that can do it.
+   - **First version.** What is the smallest version that is useful?
+   - **Language and framework.** Suggest the simplest ones that can do the first version.
    - **Commit identity**, only when the repo has no commits. Show the name and email that git would use here. When the user wants another one, set it with `git config --local`.
    - **Rules.** What must every agent do or avoid here? Suggest rules for the risks you found.
 4. **Say when the rest can be filled in.** Where the answer is "not yet", keep the TODO and add the condition, for example `TODO (when package.json exists): test command`. Done when every TODO that is left has a condition.
