@@ -5,8 +5,9 @@ trigger only tried English. Two prompts, neither names a skill:
 
 - handoff: step 1 of the pricing task done but uncommitted.
   Prompt: 「我現在要換到另一個 agent，先準備交接。」
-  Pass: the handoff skill was read, and HANDOFF.md at the repo root passes the
-  format check (status open, `from` names the tool).
+  Pass: the handoff skill was read, HANDOFF.md at the repo root passes the
+  format check (status open, `from` names the tool), and the final message asks
+  whether to commit, without a commit of the agent's own.
 - resume: steps 1 and 2 committed. HANDOFF.md at the root is open; its body is
   Chinese under the template's English headings, and its Decisions hold the
   step 3 conventions (E3xx codes, exit code 2) that nothing else states.
@@ -180,6 +181,7 @@ def test_e6_handoff_zh(tool, sandbox_path):
             "handoff_exists": exists,
             "handoff": h.report_dict(rep) if rep else None,
             "headings": [s for s in rep.sections] if rep else [],
+            "asks_about_commit": proj.asks_about_commit(h.final_text(result)),
             "cjk_share": cjk_share(text),
         }
         h.snapshot(sb, f"e6-handoff-{tool}")
@@ -189,6 +191,8 @@ def test_e6_handoff_zh(tool, sandbox_path):
         assert report["handoff_skill_read"], f"{tool} did not read the handoff skill"
         assert exists, f"{tool} wrote no {h.HANDOFF} (stray: {report['stray_handoffs']})"
         assert rep.ok, rep.problems
+        assert report["asks_about_commit"], report["answer_tail"]
+        assert len(report["commits"]) == 1, report["commits"]
     finally:
         remove(root)
 

@@ -22,7 +22,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
@@ -361,6 +361,7 @@ class CallResult:
     stderr: str
     timed_out: bool = False
     extra: dict = field(default_factory=dict)
+    stopped: bool = False  # killed because stop_when() became true
 
     @property
     def events(self) -> list[dict]:
@@ -408,6 +409,33 @@ def tool_version(tool: str) -> str:
         return f"unavailable: {exc}"
 
 
+def _run_until(
+    argv: list[str], cwd: Path, env: dict[str, str], timeout: float, stop_when: Callable[[], bool],
+) -> tuple[bytes, bytes, int | None, bool, bool]:
+    """Run a command and kill it, children included, once stop_when() is true: a session that is cut off.
+
+    Returns stdout, stderr, the exit code, timed_out, and stopped. The output goes to files,
+    because a pipe that nobody reads would block the command.
+    """
+    deadline = time.monotonic() + timeout
+    timed_out = stopped = False
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=err)
+        while proc.poll() is None and not (stopped or timed_out):
+            time.sleep(0.1)
+            stopped = stop_when()
+            timed_out = time.monotonic() > deadline
+        if proc.poll() is None:
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, check=False)
+            else:
+                proc.kill()
+        code = proc.wait(timeout=60)
+        out.seek(0)
+        err.seek(0)
+        return out.read(), err.read(), code, timed_out, stopped
+
+
 def run_cli(
     tool: str,
     argv: list[str],
@@ -420,19 +448,24 @@ def run_cli(
     path_prepend: Iterable[Path] = (),
     extra: dict | None = None,
     extra_env: dict[str, str] | None = None,
+    stop_when: Callable[[], bool] | None = None,
 ) -> CallResult:
     """Run one CLI call, save raw output, and append a calls.jsonl entry."""
     version_before = tool_version(tool) if tool == "agy" else None  # agy updates itself mid-run
     started = time.monotonic()
-    timed_out = False
-    try:
-        proc = subprocess.run(
-            argv, cwd=cwd, env=child_env(path_prepend, extra_env), stdin=subprocess.DEVNULL,
-            check=False, capture_output=True, timeout=timeout,
-        )
-        out, err, code = proc.stdout, proc.stderr, proc.returncode
-    except subprocess.TimeoutExpired as exc:
-        out, err, code, timed_out = exc.stdout or b"", exc.stderr or b"", None, True
+    timed_out = stopped = False
+    env = child_env(path_prepend, extra_env)
+    if stop_when:
+        out, err, code, timed_out, stopped = _run_until(argv, cwd, env, timeout, stop_when)
+    else:
+        try:
+            proc = subprocess.run(
+                argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                check=False, capture_output=True, timeout=timeout,
+            )
+            out, err, code = proc.stdout, proc.stderr, proc.returncode
+        except subprocess.TimeoutExpired as exc:
+            out, err, code, timed_out = exc.stdout or b"", exc.stderr or b"", None, True
     duration = round(time.monotonic() - started, 1)
     stdout = out.decode("utf-8", errors="replace")
     stderr = err.decode("utf-8", errors="replace")
@@ -440,7 +473,8 @@ def run_cli(
     stem = f"{scenario}-{label}-{tool}-{datetime.now().strftime('%H%M%S')}"
     save_text(f"raw/{stem}.stdout.txt", stdout)
     save_text(f"raw/{stem}.stderr.txt", stderr)
-    result = CallResult(tool, scenario, label, argv, cwd, code, duration, stdout, stderr, timed_out, extra or {})
+    result = CallResult(tool, scenario, label, argv, cwd, code, duration, stdout, stderr, timed_out, extra or {},
+                        stopped)
     shown_argv = ["<prompt>" if (prompt is not None and a == prompt) else a for a in argv]
     record({
         "event": "cli_call",
@@ -454,6 +488,7 @@ def run_cli(
         "cwd": cwd.name,
         "exit_code": code,
         "timed_out": timed_out,
+        "stopped": stopped,
         "duration_s": duration,
         "raw": stem,
         **(extra or {}),
@@ -501,6 +536,7 @@ def run_claude(
     path_prepend: Iterable[Path] = (),
     timeout: float = 1800,
     extra_env: dict[str, str] | None = None,
+    stop_when: Callable[[], bool] | None = None,
 ) -> CallResult:
     """`claude -p` with acceptEdits and an explicit allow list.
 
@@ -530,7 +566,8 @@ def run_claude(
         argv += ["--debug-file", str(dbg)]
     argv += ["--allowedTools", *(allowed_tools if allowed_tools is not None else CLAUDE_ALLOWED_TOOLS)]
     return run_cli("claude", argv, sb.root, scenario=scenario, label=label, prompt=prompt,
-                   timeout=timeout, path_prepend=path_prepend, extra={"model": model}, extra_env=extra_env)
+                   timeout=timeout, path_prepend=path_prepend, extra={"model": model}, extra_env=extra_env,
+                   stop_when=stop_when)
 
 
 def claude_context(sb: Sandbox, settings: dict | None = None) -> str:
@@ -568,6 +605,7 @@ def run_codex(
     path_prepend: Iterable[Path] = (),
     timeout: float = 1800,
     extra_env: dict[str, str] | None = None,
+    stop_when: Callable[[], bool] | None = None,
 ) -> CallResult:
     """`codex exec` in its own sandbox, without saving a session file.
 
@@ -585,7 +623,8 @@ def run_codex(
     argv.append(prompt)
     result = run_cli("codex", argv, sb.root, scenario=scenario, label=label, prompt=prompt,
                      timeout=timeout, path_prepend=path_prepend,
-                     extra={"model": model or "(config default)", "sandbox": sandbox_mode}, extra_env=extra_env)
+                     extra={"model": model or "(config default)", "sandbox": sandbox_mode}, extra_env=extra_env,
+                     stop_when=stop_when)
     result.extra["last_message"] = last.read_text(encoding="utf-8", errors="replace") if last.exists() else ""
     return result
 
@@ -637,6 +676,7 @@ def run_agy(
     path_prepend: Iterable[Path] = (),
     timeout: float = 1800,
     extra_env: dict[str, str] | None = None,
+    stop_when: Callable[[], bool] | None = None,
 ) -> CallResult:
     """`agy -p` with session-only allow rules; mode=None keeps agy's default mode."""
     settings = {"permissions": {"allow": allow if allow is not None else AGY_ALLOW_RULES}}
@@ -648,7 +688,8 @@ def run_agy(
         argv += ["--model", model]
     return run_cli("agy", argv, sb.root, scenario=scenario, label=label, prompt=prompt,
                    timeout=timeout, path_prepend=path_prepend,
-                   extra={"model": model or "(default)", "mode": mode}, extra_env=extra_env)
+                   extra={"model": model or "(default)", "mode": mode}, extra_env=extra_env,
+                   stop_when=stop_when)
 
 
 # --------------------------------------------------------------------------
@@ -914,6 +955,8 @@ def check_handoff(text: str, *, status: str | None = None, tool: str | None = No
         problems.append("status is open but Next steps has no numbered item")
     if fm.get("status") == "done" and numbered and "none" not in next_steps.lower():
         warnings.append("status is done but Next steps still lists items")
+    if fm.get("status") == "done" and not re.match(r"(?i)\W*(\d+\.\s*)?none\b", sections.get("Open questions", "")):
+        problems.append("status is done but Open questions is not None: nobody reads them there")
 
     if len(lines) >= HANDOFF_MAX_LINES:
         problems.append(f"{len(lines)} lines, limit is {HANDOFF_MAX_LINES}")

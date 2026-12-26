@@ -24,7 +24,7 @@
 ## Rules
 
 1. **Existing code wins.** When this file or anything in `docs/` disagrees with the code, follow the code and tell the user what disagrees and where.
-2. **Knowledge lives in `docs/`.** Write lasting project knowledge, such as how things work and decisions with their reasons, in `docs/`. When you change behavior, update the docs that describe it in the same change.
+2. **Knowledge lives in `docs/`.** Write lasting project knowledge, such as how things work and decisions with their reasons, in `docs/`. Write a decision down as soon as you or the user makes it, before the code that depends on it: a session can end without warning. When you change behavior, update the docs that describe it in the same change.
 3. **Check for a handoff first.** Before starting work, open `HANDOFF.md` at the repo root by its path (it is gitignored, so file search may skip it). If its frontmatter says `status: open`, continue from its Next steps with the `resume` skill (`.agents/skills/resume/SKILL.md`).
 4. **Hand off when you stop.** When you stop with work unfinished, or the user wants to switch to another agent, write `HANDOFF.md` at the repo root with the `handoff` skill (`.agents/skills/handoff/SKILL.md`). When the work it describes is finished, use the same skill to set `status: done`.
 

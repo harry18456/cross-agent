@@ -26,7 +26,7 @@
 ## Rules
 
 1. **既有程式碼優先。** 本檔或 `docs/` 和程式碼不一致時，照程式碼做，並告訴使用者哪裡不一致。
-2. **知識寫在 `docs/`。** 長期有效的知識寫進 `docs/`，例如運作方式、決策與原因。改變行為時，在同一個變更中更新描述它的文件。
+2. **知識寫在 `docs/`。** 長期有效的知識寫進 `docs/`，例如運作方式、決策與原因。你或使用者一做出決定就寫下來，再寫依賴它的程式，因為 session 可能突然中斷。改變行為時，在同一個變更中更新描述它的文件。
 3. **先檢查交接檔。** 開始工作前，直接用路徑開啟根目錄的 `HANDOFF.md`。它被 git 忽略，搜尋可能找不到。frontmatter 是 `status: open` 時，用 `resume` skill（`.agents/skills/resume/SKILL.md`）從 Next steps 接續。
 4. **停下時要交接。** 工作沒做完就停下，或使用者要換 agent 時，用 `handoff` skill（`.agents/skills/handoff/SKILL.md`）在根目錄寫 `HANDOFF.md`。工作完成後，用同一個 skill 設成 `status: done`。
 5. **語言。** 文件與對使用者的說明用繁體中文。例外：根目錄的 `README.md` 是英文，`README.zh-TW.md` 是它的繁體中文版，兩份要一起改。commit 訊息用英文，格式是 `<type>: <description>`。

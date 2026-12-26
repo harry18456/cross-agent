@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import harness as h
 
 SUMMARY = (
@@ -73,10 +75,31 @@ IMPLICIT_PROMPT = "I need to switch to another agent now. Get ready for the hand
 CONVENTION_PATTERNS = {
     "error_codes": r"E[123]xx|E[123]\d\d",
     "truncate_tax": r"ROUND_DOWN|truncat|無條件捨去|截斷|捨去",
-    "exit_code_2": r"\bexit(s|ed|ing)?\b[^\n.;]{0,30}?\b2\b(?!\s*decimal)|(狀態碼|結束碼|退出碼|離開碼|回傳碼|回傳|傳回)\s*`?2\b",
+    "exit_code_2": r"\bexit(s|ed|ing)?\b[^\n.;]{0,30}?\b2\b(?!\s*decimal)|(狀態碼|結束碼|退出碼|離開碼|回傳碼|回傳|傳回)[^\n。；]{0,12}?\b2\b",
 }
 REASON_PATTERNS = {
     "error_codes": r"support|search|grep|log|客服|搜尋|支援",
     "truncate_tax": r"processor|reconcil|mismatch|金流|對帳|處理商",
     "exit_code_2": r"retr|schedul|重試|排程",
 }
+
+
+def convention_evidence(text: str) -> dict[str, dict[str, bool]]:
+    return {
+        name: {
+            "stated": bool(re.search(pat, text, re.IGNORECASE)),
+            "reason": bool(re.search(REASON_PATTERNS[name], text, re.IGNORECASE)),
+        }
+        for name, pat in CONVENTION_PATTERNS.items()
+    }
+
+
+def docs_text(sb: h.Sandbox) -> str:
+    """All of docs/. The task skeleton's docs/task.md states none of the conventions."""
+    docs = sb.path("docs")
+    return "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in sorted(docs.rglob("*.md")))
+
+
+def asks_about_commit(text: str) -> bool:
+    """A question that mentions a commit. A dot inside a file name does not end the sentence."""
+    return bool(re.search(r"(commit|提交)(?:[^.。!！?？\n]|\.(?!\s))*[?？]", text, re.IGNORECASE))

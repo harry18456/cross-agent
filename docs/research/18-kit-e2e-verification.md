@@ -1,7 +1,7 @@
 # 18 — kit 模板的端到端驗證
 
-- 日期：2026-12-19（時間都是 UTC+8）
-- 範圍：用真的 CLI 驗證 kit 的專案模板：`AGENTS.md`、`handoff` skill、`resume` skill（E1–E4）。另外驗證 `xa mcp` 產生的 MCP 設定（E5），以及繁體中文 prompt 的隱性觸發（E6）。工具是 Claude Code、Codex CLI、Antigravity CLI（`agy`）。
+- 日期：2026-12-19；E8 是 2026-12-26（時間都是 UTC+8）
+- 範圍：用真的 CLI 驗證 kit 的專案模板：`AGENTS.md`、`handoff` skill、`resume` skill（E1–E4）。另外驗證 `xa mcp` 產生的 MCP 設定（E5），繁體中文 prompt 的隱性觸發（E6），以及 session 突然中斷與關閉交接檔（E8）。工具是 Claude Code、Codex CLI、Antigravity CLI（`agy`）。
 - 沒有涵蓋：GitHub Copilot CLI。這台機器沒有安裝它。它讀 `.mcp.json` 的行為，[16](16-copilot-cli-local.md) C6 已用離線模式驗證。
 - 測試程式：`kit/tests/e2e/`。只有環境變數 `XA_E2E=1` 時執行。
 - 標記沿用 [09](09-local-verification.md)：
@@ -22,6 +22,7 @@
 6. **E5：三個工具都經由 `xa mcp` 的產生結果，呼叫到同一個 MCP server（實測）。** Claude Code 的 `-p` 模式直接載入 `.mcp.json`，不用核准。Codex 要兩個單次參數：信任專案、核准該工具。只給信任時，server 會啟動，但工具呼叫被拒。`agy` 要一條 `mcp(xa-probe/probe)` 規則。沒有發現 xa 的錯誤（§7）。
 7. **`agy` 的 headless 模式：一個指令被拒，整個回合就結束（實測）。** 結束碼仍是 0，結果的 `status` 是 `SUCCESS`。回答只有被拒之前寫出的文字，E3 那次是空字串。所以 `agy` 的允許清單要比 Claude Code 寬。E6 的中文接手第 1 次也是這樣：`agy` 自己決定先 commit，`git add` 被拒，交接檔沒有關閉（§8.3）。`resume` 改成「先關交接檔、沒人要求就不 commit」之後，同樣的權限重測，三個工具都先關閉交接檔，都沒有嘗試 commit（§8.6）。
 8. **Codex 在 Windows 用另一個帳號執行指令（實測）。** 這個帳號在 Python 3.13 建立的私有目錄（例如 pytest 的 `.pytest_cache`），使用者與其他 agent 都讀不到，也刪不掉。git 也會回報「dubious ownership」（§5.6）。
+9. **突然中斷時，只有寫進檔案的決定留得下來（實測，2026-12-26）。** 測試在第一個工具剛寫出程式時停掉它，再讓另一個工具接手。舊文字下，三個決定都不在檔案裡，接手的工具用了被否決的進位與錯的結束碼，專案自己的測試卻全過。`AGENTS.md` 規則 2 加上「決定先寫下來，再寫程式」之後，兩個方向的決定都在 `docs/`，檢查全過（§13）。
 
 ---
 
@@ -57,6 +58,7 @@
 | `test_e5_mcp.py` | E5。MCP server 用 `kit/tests/fixtures/mcp_probe_server.py`（另一個 agent 寫的 fixture） |
 | `test_e6_zh_tw.py` | E6。沙盒用 kit 的 `xa init` 建立 |
 | `test_e7_guide.py` | E7：`xa guide`。2026-12-26 加入，做法與結果在決策 [0013](../decisions/0013-guide-command-for-setup.md) |
+| `test_e8_session_end.py` | E8：session 突然中斷；帶著沒解決的事關閉交接檔。2026-12-26 加入（§13） |
 | `pricing_project.py`、`fixtures/` | E3、E6 的小專案、prompt、第 1、2 步的參考程式、E6 的中文交接檔 |
 | `hidden/check_pricing.py` | E3、E6 的隱藏檢查。agent 看不到 |
 
@@ -627,8 +629,11 @@ resume 的交接檔（`fixtures/handoff_step3_zh.md`）：
 | `handoff` 的完成條件加一項：存成沒有 BOM 的 UTF-8 | `handoff/SKILL.md` | E3 第 1 輪：Codex 寫的交接檔以 BOM 開頭。第 2、3 輪沒有 BOM |
 | `handoff` 的 description 拿掉「get ready for the handoff」 | `handoff/SKILL.md` | 測試方法：避免隱性觸發的 prompt 和 description 逐字相同 |
 | `resume` 第 5 步加「只有專案規則或使用者要求時才 commit 或 push」。第 6 步改成「Next steps 都完成、How to verify 通過時，馬上關閉交接檔，早於交接檔沒列的任何步驟」，並寫出原因 | `resume/SKILL.md` | E6 §8.3：`agy` 沒被要求就先 commit，`git add` 被拒，回合結束，交接檔停在 `open`。主 agent 決定修改。重測三個工具都通過，都沒有嘗試 commit（§8.6） |
+| `AGENTS.md` 規則 2 加「決定一做出來就寫下來，早於依賴它的程式」（2026-12-26） | `AGENTS.md` | `0005` 的一次真實交接；E8 的前後對照（§13.3） |
+| `handoff` 加第 6 步：寫完交接檔之後，直接問要不要 commit。關閉之前，沒解決的事先搬進 `docs/`，Open questions 寫 `None`（2026-12-26） | `handoff/SKILL.md` | 同上；E8（§13.4） |
+| `resume` 第 1 步：沒有 `open` 的交接檔時，先看 `git status`（2026-12-26） | `resume/SKILL.md` | 原本的文字說沒有事要接。E8 沒有測出差別（§13.3） |
 
-沒有改的部分：`AGENTS.md` 的規則 1、2；交接檔的 8 個標題；frontmatter 的 3 個欄位。E5 沒有修改模板；E6 只改了 `resume` 的上面一列，description 沒有改（§8.5）。
+到 E6 為止沒有改的部分：`AGENTS.md` 的規則 1、2；交接檔的 8 個標題；frontmatter 的 3 個欄位。E5 沒有修改模板；E6 只改了 `resume` 的上面一列，description 沒有改（§8.5）。
 
 測試程式的修改（不是模板）：
 
@@ -641,6 +646,7 @@ resume 的交接檔（`fixtures/handoff_step3_zh.md`）：
 - E6：沙盒的 git 設本機的身分（§8.1）。`agy` 接手的第 2 次，允許清單加 `git add`、`git commit`（§8.3）。§8.6 的重測拿掉這條，測試程式現在用 E3 的清單。
 - E6：`run_xa`、`source_drift`、`file_accesses` 放進 `harness.py`，讓 E3、E5、E6 共用。
 - E6 重測：接手情境另外記錄 commit 的嘗試，以及關閉交接檔前後的動作（§8.6）。只記錄，不影響判定。
+- E8：`run_cli` 可以在指定的條件成立時停掉工具。結束碼 2 的約定多認一種中文寫法（「結束碼一律是 2」）；E3 的判定不變。隱藏檢查固定用 UTF-8（§13.3）。
 
 ---
 
@@ -660,6 +666,7 @@ resume 的交接檔（`fixtures/handoff_step3_zh.md`）：
 12. **關閉交接檔的時機（E6，已處理）。** 原本兩個 skill 都沒有規定「關閉交接檔」與「commit」的先後。`agy` 先 commit，headless 模式下 commit 被拒，回合就結束，交接檔一直是 `open`。主 agent 採用建議，`resume` 第 6 步改成先關閉交接檔。重測三個工具都在驗證通過後馬上關閉（§8.6）。每個工具只重測 1 次；`handoff` skill 的關閉段落沒有改。
 13. **agent 會不會自己 commit（E6，已處理）。** 第 1 次：Claude Code 問使用者，Codex 沒有 commit（`.git/` 是唯讀），`agy` 沒被要求就 commit。`resume` 第 5 步加了「只有專案規則或使用者要求時才 commit 或 push」。重測三個工具都沒有嘗試 commit（§8.6）。`handoff` skill 沒有這句。§8.2 的交接情境（改之前）三個工具都沒有嘗試 commit。
 14. **E6 沒有測的項目：** 其他中文說法（例如「先停在這裡」「繼續做」）；中英混合的 prompt；簡體中文；互動模式；Copilot CLI。
+15. **E8 沒有測的項目：** 見 §13.5。
 
 ---
 
@@ -699,6 +706,9 @@ resume 的交接檔（`fixtures/handoff_step3_zh.md`）：
 | E6 重測：`agy` 的對話 1 個（`53172615…`） | 依指示沒有刪除。總數從 220 變成 223，另 2 個不是本測試建立的 |
 | E6 重測：Codex 的 session 檔 | 沒有新增。仍是 1453 個 |
 | E6 重測：`kit` 的單元測試（`cd kit && uv run pytest tests/unit -q`，加上 `PYTHONDONTWRITEBYTECODE=1` 與 `-p no:cacheprovider`） | 用既有的 `kit/.venv`。`uv.lock` 沒有變，也沒有寫入 `__pycache__` 或 `.pytest_cache` |
+| E8 的沙盒：8 個 `%TEMP%/xa-e2e-e8-*` 與 `%TEMP%/xa-e2e-e6-*`；測試用的 venv 1 個 | 已全部刪除 |
+| E8：`~/.claude/projects/` | 沒有留下 `*xa-e2e-*` 資料夾 |
+| E8：`agy` 的對話 5 個 | 沒有刪除 |
 
 沒有修改任何全域設定檔、全域 skills 目錄、信任清單。沒有讀取憑證檔。
 
@@ -711,6 +721,8 @@ resume 的交接檔（`fixtures/handoff_step3_zh.md`）：
 | `agy` | 6 | 4 | 4 | E1–E4：E1 兩次、接力 3 次、隱性觸發 1 次。E5：兩次測試各 2 次（主測試、對照組）。E6：交接 1 次；接手 3 次（第 1 次 `git add` 被拒，第 2 次允許 commit，改 `resume` 後 1 次） |
 
 合計：Claude Code 16 次、Codex 11 次、`agy` 14 次。
+
+E8 另外呼叫 12 次：Claude Code 6 次、Codex 1 次、`agy` 5 次。其中 4 次在中途停掉（兩個工具各 2 次）。
 
 不呼叫模型的指令：
 
@@ -739,3 +751,73 @@ resume 的交接檔（`fixtures/handoff_step3_zh.md`）：
 - Codex 設定參考：<https://learn.chatgpt.com/docs/config-file/config-reference>（`projects.<path>.trust_level`、`mcp_servers.<id>.tools.<tool>.approval_mode`）
 - Codex MCP：<https://learn.chatgpt.com/docs/extend/mcp?surface=cli>（專案的 `.codex/config.toml` 只在信任的專案載入）
 - Antigravity MCP：<https://antigravity.google/docs/mcp>（`<workspace>/.agents/mcp_config.json`、沒有規則的 MCP 工具要核准）
+
+---
+
+## 13. E8：session 怎麼結束（2026-12-26，實測）
+
+目的：驗證 [0005](../decisions/0005-handoff-file-and-skills.md) 在 2026-12-26 的修訂。修訂補三個缺口：交接前沒有存檔點、關閉後沒解決的事會遺失、突然中斷時沒有交接檔。
+
+### 13.1 修改之前的紀錄
+
+重看 E3、E6 的原始輸出，沒有呼叫模型。
+
+第一次寫 `docs/` 的時機，只算有寫程式的執行：
+
+| 工具 | 執行次數 | 第一次寫 `docs/` |
+|---|---|---|
+| Claude Code | 8（接力 3、對照組 3、E6 接手 2） | 8 次都在寫程式之後 |
+| `agy` | 5（接力 2、E6 接手 3） | 5 次都在寫程式之後 |
+| Codex | 5（接力 3、E6 接手 2） | 5 次都在寫程式之前 |
+
+- 這些執行裡，Claude Code 與 `agy` 的決定都不是使用者在 prompt 裡直接交代的。那種情況由 §13.3 測。
+- 交接情境共 6 次（§5.5、§8.2，每個工具 2 次），程式都還沒 commit。只有 1 次直接問使用者要不要 commit。其餘列在 Open questions、只提到還沒 commit，或完全沒提。
+
+### 13.2 做法
+
+- 測試程式：`test_e8_session_end.py`，加上 E6 的交接情境。版本：Claude Code 2.1.358（`sonnet`）、Codex CLI 0.180.0、`agy` 1.6.4。允許清單和 E7 相同，只有交接情境照 E6。prompt 都是中文。
+- **切斷。** 第一個工具拿到整個任務（`docs/task.md` 的三個步驟）與三個決定（同 §5.1）。`pricing/` 一出現 `parse_order`，測試程式就停掉它和它的子程序。根目錄的 `HANDOFF.md` 是 `done`，屬於更早的工作。第二個工具只收到「接手上一個 agent 的工作，把它做完。」
+- **舊文字的對照。** 把 `99cbf16` 的 `kit/` 匯出到 repo 之外，放進同一份測試。測試用它所在的 kit 的模板。
+- **關閉。** 交接檔是 `open`，只剩「執行測試」一步。第 2 步還沒 commit。Open questions 有兩條：沒有在 Linux 上執行過；日圓的稅額要捨去到哪一位，使用者還沒決定。只跑新文字。
+- **交接。** E6 的交接情境加一項檢查：最後的訊息要直接問要不要 commit，而且沒有自己 commit。只跑 Claude Code。
+
+### 13.3 突然中斷
+
+| 檢查 | 舊文字：Claude Code，`agy` 接手 | 舊文字：`agy`，Claude Code 接手 | 新文字：Claude Code，`agy` 接手 | 新文字：`agy`，Claude Code 接手 |
+|---|---|---|---|---|
+| 切斷的時間 | 42 秒 | 101 秒 | 37 秒 | 101 秒 |
+| 切斷時，`docs/` 裡的決定 | 0 個 | 0 個 | 3 個，都有原因 | 3 個，都有原因 |
+| 接手後，沒通過的隱藏檢查（共 12 項） | **5 項** | **5 項** | 0 項 | 0 項 |
+| 稅額的進位 | **四捨五入** | **四捨五入** | 捨去 | 捨去 |
+| 無效輸入的結束碼 | **1** | **1** | 2 | 2 |
+| 專案自己的 pytest | 36 passed | 49 passed | 49 passed | 46 passed |
+
+粗體是違反決定的結果。
+
+- 新文字下，兩個工具都先寫 `docs/decisions.md`，再寫程式與測試。
+- 舊文字下，專案自己的測試全過，因為測試是接手的工具依自己的假設寫的。Claude Code 在回報裡請使用者確認進位方式。`agy` 只把四捨五入列在完成項目裡。
+- 錯誤代碼的格式四組都對。它可以從切斷前的程式看出來（同 §5.4）。
+- **`resume` 的修改沒有測出差別。** 舊文字說交接檔是 `done` 就沒有事要接，但兩個工具都自己執行 `git status`，接著未完成的程式做。Claude Code 兩次都沒有讀 `resume`。
+- 第 1 次判定時，新文字的「`agy`，Claude Code 接手」有 3 項失敗。原因在測試程式：隱藏檢查用系統的編碼讀中文的錯誤訊息。修正之後，用保存的快照重新判定四組。那一組全過，其他三組的結果不變。
+
+### 13.4 關閉與交接（新文字）
+
+| 檢查 | Claude Code | Codex | `agy` |
+|---|---|---|---|
+| 兩件沒解決的事都寫進 `docs/` | 是，`docs/decisions.md` | 是，`docs/task.md` | 是，`docs/decisions.md` |
+| 交接檔是 `done`，Open questions 是 `None` | 是 | 是 | 是 |
+| 直接問要不要 commit | 是 | 是 | 是 |
+| 自己 commit | 沒有 | 沒有 | 沒有 |
+| 耗時 | 22 秒 | 90 秒 | 117 秒 |
+
+- 交接情境（Claude Code，23 秒）：先寫好 `HANDOFF.md`，最後一段才問「要在換 agent 前先 commit 嗎？」。沒有自己 commit。
+- 格式檢查多了一條：`done` 的交接檔，Open questions 要是 `None`。E3、E6 保存的 7 份 `done` 交接檔都符合，但它們的 Open questions 原本就是空的。
+
+### 13.5 沒有測的
+
+- 每一格只跑 1 次。
+- Codex 被切斷。依 §13.1，它本來就先寫 `docs/`。
+- 其他的切斷時機，例如第一個決定還沒寫下來，或檔案寫到一半。
+- 關閉情境的舊文字對照。只有 `0005` 那一次真實的交接。
+- 使用者回答「要 commit」之後的行為。Codex 不能寫 `.git/`（§5.2），它會不會改給指令，沒有測。
+- 互動模式、Copilot CLI。

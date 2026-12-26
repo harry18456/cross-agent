@@ -12,6 +12,7 @@ the step 1 prompt stated (error-code ranges, tax truncation, exit code 2).
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -124,8 +125,10 @@ def step2() -> None:
 
 
 def run_cli(*args: str) -> subprocess.CompletedProcess:
+    # Error messages may be Chinese. Fix the encoding on both sides, or the caller's settings decide it.
     return subprocess.run([sys.executable, "-m", "pricing", *args], cwd=ROOT,
-                          check=False, capture_output=True, text=True, timeout=60)
+                          env={**os.environ, "PYTHONIOENCODING": "utf-8"}, check=False,
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
 
 
 def step3() -> None:
@@ -175,7 +178,7 @@ def main(argv: list[str]) -> int:
     steps = {1: step1, 2: step2, 3: step3}
     for s in argv or ["1", "2", "3"]:
         steps[int(s)]()
-    print(json.dumps({"checks": CHECKS}, ensure_ascii=False))
+    print(json.dumps({"checks": CHECKS}))  # ASCII, so the output encoding does not matter
     return 0
 
 
