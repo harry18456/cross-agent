@@ -35,6 +35,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("path", nargs="?", default=".", metavar="PATH")
     p.add_argument("--dry-run", action="store_true", help="show what would change; write nothing")
 
+    commands.add_parser("guide", parents=[home_opt], help="print the steps for an agent to fill in AGENTS.md with you")
+
     p = commands.add_parser("link", parents=[home_opt], help="make .claude/skills and .agents/skills one folder")
     p.add_argument("path", nargs="?", default=".", metavar="PATH")
     p.add_argument("--migrate", action="store_true", help="move existing .claude/skills content first")
@@ -108,6 +110,10 @@ def _dispatch(args: argparse.Namespace, dirs: UserDirs) -> int:
         from xa.project import run_init
 
         return run_init(home, _project(args), dry_run=args.dry_run, dirs=dirs)
+    if args.command == "guide":
+        from xa.guide import run_guide
+
+        return run_guide()
     if args.command == "link":
         from xa.project import run_link
 

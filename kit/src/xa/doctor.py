@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from xa import gitignore, homes, instructions, mcp, skills, sync
+from xa import gitignore, guide, homes, instructions, mcp, skills, sync
 from xa import project as project_mod
 from xa.fsutil import (
     REMOVE_LINK_COMMAND,
@@ -33,6 +33,7 @@ from xa.markdown import (
     inline_references,
     network_reference,
     parse_frontmatter,
+    todo_lines,
 )
 from xa.output import emit_json, say
 from xa.report import (
@@ -164,6 +165,10 @@ def _check_agents_md(project: Path, home: Path, at_home: bool, init_changes: set
                 else "Add a rule about it yourself: `xa init` does not change AGENTS.md here.",
             )
         )
+    todos = [] if at_home else todo_lines(text)
+    if todos:
+        message = f"{guide.todo_note(len(todos))}: {', '.join(map(str, todos))}."
+        out.append(Finding("info", "agents-md-todo", message, guide.ASK_AN_AGENT))
     return out
 
 

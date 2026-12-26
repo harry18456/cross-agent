@@ -500,6 +500,7 @@ def run_claude(
     permission_mode: str = "acceptEdits",
     path_prepend: Iterable[Path] = (),
     timeout: float = 1800,
+    extra_env: dict[str, str] | None = None,
 ) -> CallResult:
     """`claude -p` with acceptEdits and an explicit allow list.
 
@@ -529,7 +530,7 @@ def run_claude(
         argv += ["--debug-file", str(dbg)]
     argv += ["--allowedTools", *(allowed_tools if allowed_tools is not None else CLAUDE_ALLOWED_TOOLS)]
     return run_cli("claude", argv, sb.root, scenario=scenario, label=label, prompt=prompt,
-                   timeout=timeout, path_prepend=path_prepend, extra={"model": model})
+                   timeout=timeout, path_prepend=path_prepend, extra={"model": model}, extra_env=extra_env)
 
 
 def claude_context(sb: Sandbox, settings: dict | None = None) -> str:
@@ -566,6 +567,7 @@ def run_codex(
     config: Iterable[str] = (),
     path_prepend: Iterable[Path] = (),
     timeout: float = 1800,
+    extra_env: dict[str, str] | None = None,
 ) -> CallResult:
     """`codex exec` in its own sandbox, without saving a session file.
 
@@ -583,7 +585,7 @@ def run_codex(
     argv.append(prompt)
     result = run_cli("codex", argv, sb.root, scenario=scenario, label=label, prompt=prompt,
                      timeout=timeout, path_prepend=path_prepend,
-                     extra={"model": model or "(config default)", "sandbox": sandbox_mode})
+                     extra={"model": model or "(config default)", "sandbox": sandbox_mode}, extra_env=extra_env)
     result.extra["last_message"] = last.read_text(encoding="utf-8", errors="replace") if last.exists() else ""
     return result
 
@@ -634,6 +636,7 @@ def run_agy(
     model: str | None = None,
     path_prepend: Iterable[Path] = (),
     timeout: float = 1800,
+    extra_env: dict[str, str] | None = None,
 ) -> CallResult:
     """`agy -p` with session-only allow rules; mode=None keeps agy's default mode."""
     settings = {"permissions": {"allow": allow if allow is not None else AGY_ALLOW_RULES}}
@@ -645,7 +648,7 @@ def run_agy(
         argv += ["--model", model]
     return run_cli("agy", argv, sb.root, scenario=scenario, label=label, prompt=prompt,
                    timeout=timeout, path_prepend=path_prepend,
-                   extra={"model": model or "(default)", "mode": mode})
+                   extra={"model": model or "(default)", "mode": mode}, extra_env=extra_env)
 
 
 # --------------------------------------------------------------------------

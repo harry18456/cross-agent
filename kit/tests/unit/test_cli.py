@@ -8,9 +8,9 @@ from pathlib import Path
 import pytest
 
 import xa
-from xa import cli, sync
+from xa import cli, guide, sync
 
-from .helpers import write
+from .helpers import tree_snapshot, write
 
 
 def shared_source(home: Path) -> Path:
@@ -179,3 +179,34 @@ def test_a_recursion_error_ends_in_a_message_not_a_traceback(home, run_xa, monke
     monkeypatch.setattr(cli, "_dispatch", too_deep)
     code, _, err = run_xa("doctor", "--no-global")
     assert code == 1 and "nested too deeply" in err
+
+
+# --- xa guide ------------------------------------------------------------------------------
+
+
+def test_guide_prints_the_shipped_text(run_xa):
+    text = guide.guide_file().read_text(encoding="utf-8")
+    assert text.startswith("# xa guide")
+    assert run_xa("guide") == (0, text, "")
+
+
+def test_guide_needs_no_project_and_changes_nothing(home, tmp_path, monkeypatch, run_xa):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    monkeypatch.chdir(empty)
+    before = tree_snapshot(tmp_path)
+    assert run_xa("--home", home, "guide") == run_xa("guide", "--home", home) == run_xa("guide")
+    assert tree_snapshot(tmp_path) == before
+    assert run_xa("guide", ".")[0] == 2  # it takes no PATH
+
+
+def test_guide_errors_when_its_text_is_missing(tmp_path, monkeypatch, run_xa):
+    monkeypatch.setattr(guide, "guide_file", lambda: tmp_path / "guide.md")
+    code, out, err = run_xa("guide")
+    assert code == 2 and out == ""
+    assert err == "xa: error: the text of xa guide is missing from this xa install\n"
+
+
+def test_guide_is_pure_ascii():
+    # Windows consoles with a legacy code page cannot show other characters.
+    assert guide.guide_file().read_bytes().isascii()

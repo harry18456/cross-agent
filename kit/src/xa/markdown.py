@@ -33,6 +33,11 @@ _AGY_REF = re.compile(r"@\[[^\]\n]*\]\([^)\n]*\)")
 _INLINE_REF = re.compile(r"(?<!\S)@([^\s`]+)")
 _TRAILING_PUNCTUATION = ".,;:!?)]}>'\""
 _HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+# The word TODO where a value belongs (see todo_lines). TODO.md, TODOs and TODO/ are other words, and a | is a
+# table cell only in a line that starts with one. \uff1a is the colon of Chinese text.
+_OPEN_TODO = re.compile(
+    r"(?:<!--|[:\uff1a]|^\s*(?:[-*+]|\d+[.)])\s|^\s*\|(?:.*(?<!\\)\|)?)\s*`?TODO(?![A-Za-z0-9_/]|[.-][A-Za-z0-9])"
+)
 
 
 @dataclass
@@ -170,6 +175,16 @@ def _unfenced_lines(text: str) -> list[tuple[int, str]]:
     """(line number, line) for every line outside fenced code blocks."""
     lines = _lines(text)
     return [(index + 1, lines[index]) for index in outside_fences(lines)]
+
+
+def todo_lines(text: str) -> list[int]:
+    """The numbers of the lines with an open TODO: outside fenced code blocks, the word stands where a value
+    belongs. That is the start of an HTML comment, of a table cell or of a list item, or the place after a colon,
+    each with or without a backtick before the word.
+
+    TODO in running text ("Never leave TODO comments in the code") is not open.
+    """
+    return [number for number, line in _unfenced_lines(text) if _OPEN_TODO.search(line)]
 
 
 def find_references(text: str) -> list[tuple[int, str]]:
