@@ -6,7 +6,7 @@ Claude Code、Codex CLI、Antigravity CLI（`agy`）、GitHub Copilot CLI。
 
 指令分成兩層（決策 `0010`）：
 
-- 專案層：`init`、`link`、`mcp`、`doctor`。前三個只改專案資料夾，隊友 clone 後也能用。`doctor` 只檢查，不修改。
+- 專案層：`init`、`guide`、`link`、`mcp`、`doctor`。`init`、`link`、`mcp` 只改專案資料夾，隊友 clone 後也能用。`guide` 只印出給 agent 的說明，`doctor` 只檢查，兩個都不修改檔案。
 - 全域層（選用）：`sync`、`skills`。它們修改家目錄裡各工具的設定。xa 只在你執行這兩個指令時，才修改家目錄的檔案。
 
 ## 安裝
@@ -136,6 +136,20 @@ uv run --project kit xa --help
 - 內容只有另一個檔名（`AGENTS.md` 或 `CLAUDE.md`）的檔，也讓兩個檔都不動。git 沒有開啟 symlink 支援時（Windows 常見），會把 symlink 寫成這種文字檔。改了它，隊友的 symlink 會壞掉。
 - 只印出行數與區塊名稱，不印檔案內容。
 - `.claude/CLAUDE.md` 與 `CLAUDE.local.md` 不轉換。`doctor` 會回報。
+
+### `xa guide`
+
+印出一份給 agent 的說明：怎麼和你一起填完 `AGENTS.md` 的 TODO。`xa init` 之後，在專案資料夾對任何一個 agent 說：
+
+```text
+Run `xa guide` and follow it with me.
+```
+
+- agent 先從專案的檔案找答案，找不到的才問你，一次問一題。
+- 進度在檔案裡，不在對話裡：每個答案先寫進檔案，才問下一題。你可以隨時停下，之後由另一個 agent 接著做。
+- 還不能決定的事，agent 保留 TODO，並寫上什麼時候可以填。
+- 說明是英文，內容固定，不看你的專案。這個指令沒有 PATH，也不寫任何檔案。`xa init` 不會把它複製到專案。
+- agent 會照說明執行 `xa`，所以要先安裝 `xa`（見「安裝」）。
 
 ### 專案指令不在 home 執行
 

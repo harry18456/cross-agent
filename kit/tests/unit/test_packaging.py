@@ -1,9 +1,10 @@
-"""The wheel must ship every template file, including dot paths like .agents/."""
+"""The wheel must ship every template file, including dot paths like .agents/, and the text of xa guide."""
 
 from __future__ import annotations
 
 import shutil
 import subprocess
+import tarfile
 import zipfile
 from pathlib import Path
 
@@ -24,18 +25,22 @@ REAL_TEMPLATES = ("AGENTS.md", ".agents/skills/handoff/SKILL.md", ".agents/skill
 needs_uv = pytest.mark.skipif(shutil.which("uv") is None, reason="uv is not installed")
 
 
-def build_wheel(project_dir: Path, out_dir: Path) -> zipfile.ZipFile:
+def build(project_dir: Path, out_dir: Path, kind: str, pattern: str) -> Path:
     result = subprocess.run(
-        ["uv", "build", "--wheel", "--out-dir", str(out_dir), str(project_dir)],
+        ["uv", "build", f"--{kind}", "--out-dir", str(out_dir), str(project_dir)],
         capture_output=True,
         text=True,
         timeout=300,
         check=False,
     )
     assert result.returncode == 0, result.stderr
-    wheels = list(out_dir.glob("*.whl"))
-    assert len(wheels) == 1
-    return zipfile.ZipFile(wheels[0])
+    built = list(out_dir.glob(pattern))
+    assert len(built) == 1
+    return built[0]
+
+
+def build_wheel(project_dir: Path, out_dir: Path) -> zipfile.ZipFile:
+    return zipfile.ZipFile(build(project_dir, out_dir, "wheel", "*.whl"))
 
 
 @needs_uv
@@ -70,3 +75,12 @@ def test_wheel_contains_every_real_template_file(tmp_path):
         assert f"xa/templates/project/{rel}" in names
     missing = [rel for rel in files if f"xa/templates/project/{rel}" not in names]
     assert missing == []
+
+
+@needs_uv
+def test_wheel_and_sdist_contain_the_guide(tmp_path):
+    guide = (KIT / "src" / "xa" / "templates" / "guide.md").read_bytes()
+    assert build_wheel(KIT, tmp_path / "wheel").read("xa/templates/guide.md") == guide
+    with tarfile.open(build(KIT, tmp_path / "sdist", "sdist", "*.tar.gz")) as sdist:
+        packed = [sdist.extractfile(m) for m in sdist.getmembers() if m.name.endswith("/src/xa/templates/guide.md")]
+        assert [file.read() for file in packed] == [guide]
