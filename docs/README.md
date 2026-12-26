@@ -55,7 +55,7 @@
 | [research/15-landscape-scan.md](research/15-landscape-scan.md) | 廣度掃描：找出前面沒有涵蓋的做法家族 | 完成 |
 | [research/16-copilot-cli-local.md](research/16-copilot-cli-local.md) | Copilot CLI 的本機實測（離線模式） | 完成 |
 | [research/17-rulesync-trial.md](research/17-rulesync-trial.md) | rulesync 與 ai-rulez 的隔離試用 | 完成 |
-| [research/18-kit-e2e-verification.md](research/18-kit-e2e-verification.md) | 模板與交接 skill 的端到端實測：三棒接力 | 完成 |
+| [research/18-kit-e2e-verification.md](research/18-kit-e2e-verification.md) | 模板與交接 skill 的端到端實測：三棒接力、突然中斷、文件的語言 | 完成 |
 | [research/19-global-layer-probes.md](research/19-global-layer-probes.md) | 全域層的暫時探針：Claude 單一 skill junction、`agy` 全域指令檔 | 完成 |
 | [research/20-global-paths-by-os.md](research/20-global-paths-by-os.md) | 三個作業系統的使用者層路徑、環境變數、symlink，以及和 xa 的比對 | 完成 |
 | [research/21-linux-wsl-verification.md](research/21-linux-wsl-verification.md) | xa 在 Linux（WSL）的實測：symlink、權限、單元測試 | 完成 |
@@ -318,6 +318,8 @@ MCP 的 client 設定檔沒有標準。提案 SEP-2633 在 2026-11-27 關閉，�
 - Codex 的 `workspace-write` 沙盒把 `.agents/` 當成唯讀，和 `.git/` 一樣（實測，`18` §5.2）。
 - Codex 在 Windows 用另一個帳號執行 shell 指令。這個帳號建立的部分檔案，例如 Python 3.13 的 `.pytest_cache`，使用者與其他 agent 讀不到也刪不掉（實測，`18` §5.6）。
 - 用繁體中文、不提 skill 名稱要求交接或接手時，三個工具都用了 `handoff` 與 `resume`（實測，`18` §8）。
+- session 突然中斷時，只有寫進檔案的決定留得下來。`AGENTS.md` 要求「決定先寫下來，再寫程式」之後，接手的工具才遵守那些決定（實測，`18` §13）。
+- 沒有規則時，agent 寫進 `docs/` 的語言不固定。`AGENTS.md` 寫明語言之後，三個工具都照著寫（實測，`18` §14）。
 
 ### Hooks、subagent、plugin
 

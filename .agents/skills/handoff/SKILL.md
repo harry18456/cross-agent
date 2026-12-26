@@ -24,6 +24,7 @@ description: Write or update HANDOFF.md at the repo root so the next agent or se
    - it holds no secrets: no tokens, passwords, keys, or `.env` values;
    - it is under 150 lines, saved as UTF-8 without a byte order mark.
 5. **Tell the user** the handoff is ready and that the next agent starts by reading `HANDOFF.md`.
+6. **Ask about a commit, last.** When `git status --short` lists changes, end your message with a direct question: commit them before the next agent starts? A commit makes this state restorable and keeps the next agent's changes apart in `git diff`. Ask only after the file is written, because the session may end before an answer comes. Commit only when the user or the project's rules say so. If you cannot write to `.git/`, give the user the commands.
 
 ## Template
 
@@ -69,4 +70,8 @@ Frontmatter values:
 
 ## Closing
 
-When the goal is reached, update the file one last time: `status: done`, new `from` and `updated`, finished items under Done, and `None` under Next steps.
+When the goal is reached:
+
+1. **Move what is still unresolved to `docs/`**: open questions, known limits, anything not verified yet. Agents skip a file that says `done`, so what is written only there gets lost. A question that matters only for this task goes to the user in your message instead.
+2. **Update the file one last time**: `status: done`, new `from` and `updated`, finished items under Done, and `None` under In progress, Next steps, and Open questions.
+3. **Ask about a commit** as in step 6 above.

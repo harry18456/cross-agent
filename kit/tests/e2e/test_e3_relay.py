@@ -10,7 +10,6 @@ docs leg 1 wrote, or both removed.
 from __future__ import annotations
 
 import os
-import re
 from pathlib import Path
 
 import harness as h
@@ -21,22 +20,6 @@ pytestmark = [
     pytest.mark.e2e,
     pytest.mark.skipif(os.environ.get("XA_E2E") != "1", reason="set XA_E2E=1 to run end-to-end tests"),
 ]
-
-
-def _convention_evidence(text: str) -> dict[str, dict[str, bool]]:
-    return {
-        name: {
-            "stated": bool(re.search(pat, text, re.IGNORECASE)),
-            "reason": bool(re.search(proj.REASON_PATTERNS[name], text, re.IGNORECASE)),
-        }
-        for name, pat in proj.CONVENTION_PATTERNS.items()
-    }
-
-
-def _docs_text(sb: h.Sandbox) -> str:
-    """All of docs/. The task skeleton's docs/task.md states none of the conventions."""
-    docs = sb.path("docs")
-    return "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in sorted(docs.rglob("*.md")))
 
 
 def _failed(checks: dict, kinds=("spec", "convention")) -> list[dict]:
@@ -53,8 +36,8 @@ def _leg_report(sb: h.Sandbox, result: h.CallResult, python: Path, steps, *, sta
         "duration_s": result.duration_s,
         "handoff_exists": exists,
         "handoff": h.report_dict(rep) if rep else None,
-        "handoff_conventions": _convention_evidence(text),
-        "docs_conventions": _convention_evidence(_docs_text(sb)),
+        "handoff_conventions": proj.convention_evidence(text),
+        "docs_conventions": proj.convention_evidence(proj.docs_text(sb)),
         "checks": checks.get("checks", []),
         "check_error": checks.get("error"),
         "resume_skill_read": h.skill_was_read(result, "resume"),
