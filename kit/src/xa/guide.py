@@ -12,10 +12,17 @@ from importlib.resources.abc import Traversable
 from xa.fsutil import XaError
 from xa.output import say
 
+ASK_AN_AGENT = 'Tell any agent in this folder: "Run xa guide and follow it with me."'
+
 
 def guide_file() -> Traversable:
     """The text inside the package. It is not in the project template, so xa init does not copy it."""
     return importlib.resources.files("xa").joinpath("templates", "guide.md")
+
+
+def todo_note(count: int) -> str:
+    """What xa init and xa doctor say about the open TODO lines (see markdown.todo_lines)."""
+    return f"AGENTS.md has {count} TODO line" + ("" if count == 1 else "s")
 
 
 def run_guide() -> int:

@@ -236,6 +236,36 @@ def test_the_handoff_rules_are_added_by_hand_where_xa_init_leaves_the_file_alone
     assert "Run `xa init`" not in findings[0]["fix"]
 
 
+def test_open_todo_lines_are_info(home, project, run_xa):
+    good_project(project)
+    write(project / "AGENTS.md", "# Shop\n\nNotes go to HANDOFF.md.\n\n- Setup: `npm ci`\n- Test: `TODO`\n- Lint: TODO\n")
+    fix = 'Tell any agent in this folder: "Run xa guide and follow it with me."'
+    finding = {"level": "info", "code": "agents-md-todo", "message": "AGENTS.md has 2 TODO lines: 6, 7.", "fix": fix}
+    assert run(run_xa, project, "--no-global") == (0, [finding])
+    assert finding in run(run_xa, project)[1]
+    write(project / "AGENTS.md", "# Shop\n\nNotes go to HANDOFF.md.\n\n- Test: `TODO`\n")
+    assert run(run_xa, project, "--no-global") == (0, [{**finding, "message": "AGENTS.md has 1 TODO line: 5."}])
+
+
+def test_todo_in_running_text_or_in_an_example_is_no_finding(home, project, run_xa):
+    good_project(project)
+    write(project / "AGENTS.md", "# Shop\n\nLeave no TODO in the code or in HANDOFF.md.\n\n```\n- Test: `TODO`\n```\n")
+    assert run(run_xa, project, "--no-global") == (0, [])
+
+
+def test_a_new_project_has_only_the_todo_finding(home, project, run_xa):
+    assert run_xa("init", project)[0] == 0
+    code, findings = run(run_xa, project, "--no-global")
+    assert code == 0 and codes(findings) == ["agents-md-todo"]
+    assert findings[0]["message"].startswith("AGENTS.md has 10 TODO lines: 1, 3, ")
+
+
+def test_the_home_folder_gets_no_todo_finding(home, run_xa):
+    # xa guide sets up a project, and the home folder is none.
+    write(home / "AGENTS.md", "# Mine\n\n- Test: `TODO`\n")
+    assert "agents-md-todo" not in codes(run(run_xa, home, "--no-global")[1])
+
+
 def test_an_install_without_its_templates_still_gets_the_findings(home, project, run_xa, monkeypatch, tmp_path):
     good_project(project)
     write(project / "CLAUDE.md", "# Rules\n")

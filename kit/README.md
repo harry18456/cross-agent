@@ -96,7 +96,9 @@ uv run --project kit xa --help
    - 第一次執行就做出最後的決定：連結建立前後的判斷相同。第二次執行不再改 `.gitignore`，`--dry-run` 的預測和實際執行一致。
    - 判斷方式見「git 是否忽略」。
 4. 執行 `xa link`。
-5. 印出摘要。接著請執行 `xa doctor`。
+5. 印出摘要與下一步。
+   - `AGENTS.md` 還有沒填的 TODO 時，印出有幾行，以及一句可以對任何 agent 說的話：「Run xa guide and follow it with me.」見 `xa guide`。
+   - 沒有 TODO 時，請執行 `xa doctor`。
    - 專案有 MCP server，而且 `xa mcp` 有事要做時，最後多印一行提醒。`xa init` 不執行 `xa mcp`。
 
 指示檔、`.gitignore` 或連結這三步，有一步停下來時，其他步驟照常做，結束代碼是 1。
@@ -150,6 +152,12 @@ Run `xa guide` and follow it with me.
 - 還不能決定的事，agent 保留 TODO，並寫上什麼時候可以填。
 - 說明是英文，內容固定，不看你的專案。這個指令沒有 PATH，也不寫任何檔案。`xa init` 不會把它複製到專案。
 - agent 會照說明執行 `xa`，所以要先安裝 `xa`（見「安裝」）。
+
+哪些算沒填的 TODO（`xa init` 與 `xa doctor` 用同一個定義）：
+
+- 大寫的 `TODO`，而且在該填值的位置：HTML 註解的開頭、冒號後面、表格欄位的開頭，或清單項目的開頭。`TODO` 前面可以有反引號。
+- 寫了條件的也算，例如 ``- Test: `TODO` (when package.json exists)``。
+- 一般句子裡的不算，例如「Never leave TODO comments in the code」。code block 裡的、`TODO.md` 這種檔名也不算。
 
 ### 專案指令不在 home 執行
 
@@ -327,6 +335,7 @@ codex exec -c 'projects={"<絕對路徑>"={trust_level="trusted"}}' \
   - 專案自己的 `CLAUDE.md` 引用了 `@AGENTS.md`，或和 `AGENTS.md` 是同一個檔時，沒有問題。`AGENTS.md` 已經載入，所以 `.claude/CLAUDE.md`、`CLAUDE.local.md` 與上層資料夾的 `CLAUDE.md` 也不回報。引用的寫法見 `xa init` 的「指示檔」。
   - 否則，這些檔都會讓 Claude Code 不讀 `AGENTS.md`，發 error（`claude-md-shadows-agents-md`）。`xa init` 能處理時，建議就是執行它。`CLAUDE.md` 被 git 忽略時，建議是在它的開頭加一行 `@AGENTS.md`，不建議合併。
 - `AGENTS.md` 沒有提到 `HANDOFF.md` 時發 info（`agents-md-no-handoff-rules`）。`xa init` 會加上兩條交接規則。
+- `AGENTS.md` 有沒填的 TODO 時發 info（`agents-md-todo`），附上有幾行與行號。建議是請 agent 執行 `xa guide`。哪些算沒填，見 `xa guide`。
 - 根目錄的檔名和 `AGENTS.md` 只差大小寫時（例如 `Agents.md`）發 warning（`agents-md-case`）：Windows 與 macOS 讀得到，Linux 讀不到，請改名。`.agents/skills/<名稱>/` 裡只差大小寫的 `SKILL.md` 也一樣（`skill-md-case`）。用 `os.listdir` 的名稱比對；兩種寫法同時存在時，請合併成一個。
 - skill 資料夾：兩個方向的連結都算正確（見 `xa link` 的表）。
   - 缺一邊時發 warning（`agents-skills-missing`、`claude-skills-missing`）。連結錯誤或失效時發 error（`claude-skills-link-wrong`、`agents-skills-link-broken` 等）。

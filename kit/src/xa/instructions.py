@@ -162,6 +162,15 @@ def claude_reads_agents(project: Path) -> bool:
     return claude is not None and claude.parts.pointer
 
 
+def agents_text(project: Path) -> str:
+    """The text of AGENTS.md, "" when there is no such file or xa cannot read it."""
+    try:
+        agents = _read(project, AGENTS)
+    except (OSError, XaError):
+        return ""
+    return agents.doc.text if agents is not None else ""
+
+
 def is_private(project: Path, rel: str) -> bool:
     """git ignores rel but not AGENTS.md, so text that goes from one to the other goes into git."""
     return gitignore.is_ignored(project, rel) and not gitignore.is_ignored(project, AGENTS)

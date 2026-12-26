@@ -927,3 +927,67 @@ def test_link_reports_a_leftover_it_cannot_delete(home, project, run_xa, monkeyp
     assert "locked by an editor" in err
     assert "Check the folder, then delete it yourself. Its path, relative to the project folder:" in err
     assert f"  {leftover.relative_to(project).as_posix()}" in err.splitlines()
+
+
+# --- the last lines of xa init: xa guide while AGENTS.md has open TODO lines ----------------------
+
+ASK = 'Tell any agent in this folder: "Run xa guide and follow it with me."'
+CHECK = "Next: run `xa doctor` to check the setup."
+
+
+@pytest.mark.parametrize("extra", [(), ("--dry-run",)])
+def test_init_points_to_the_guide_while_the_template_has_todos(home, project, run_xa, extra):
+    for _run in range(2):
+        code, out, _ = run_xa("init", project, *extra)
+        assert code == 0
+        assert out.splitlines()[-1] == f"Next: AGENTS.md has 10 TODO lines. {ASK}"
+        assert CHECK not in out
+
+
+@pytest.mark.parametrize("extra", [(), ("--dry-run",)])
+@pytest.mark.parametrize(
+    "text, last",
+    [
+        ("# Shop\n\n- Lint: `TODO` (when there is code)\n", f"Next: AGENTS.md has 1 TODO line. {ASK}"),
+        ("# Shop\n\nNever leave TODO comments in the code. See HANDOFF.md.\n", CHECK),
+    ],
+)
+def test_init_counts_the_todos_of_a_file_it_did_not_create(home, project, run_xa, text, last, extra):
+    # The first text gets the handoff rules, the second one stays as it is.
+    write(project / "AGENTS.md", text)
+    assert run_xa("init", project, *extra)[1].splitlines()[-1] == last
+
+
+@pytest.mark.parametrize("extra", [("--dry-run",), ()])
+def test_init_counts_the_todos_that_are_left_after_the_run(home, project, run_xa, extra):
+    # The content of CLAUDE.md takes the place of a template that nobody filled in.
+    template = (project_mod.default_template_dir() / "AGENTS.md").read_bytes()
+    write(project / "AGENTS.md", template)
+    write(project / "CLAUDE.md", "# Shop\n\nUse tabs.\n")
+    assert run_xa("init", project, *extra)[1].splitlines()[-1] == CHECK
+
+
+@pytest.mark.parametrize("extra", [("--dry-run",), ()])
+def test_init_counts_the_todos_also_when_it_leaves_the_files_alone(home, project, run_xa, extra):
+    write(project / "AGENTS.md", "# Shop\n\n- Setup: TODO\n- Test: TODO\n")
+    write(project / "CLAUDE.md", "# Other\n")
+    code, out, _ = run_xa("init", project, *extra)
+    assert code == 1 and "instructions: not done" in out
+    assert out.splitlines()[-1] == f"Next: AGENTS.md has 2 TODO lines. {ASK}"
+
+
+def test_init_survives_an_agents_md_it_cannot_read(home, project, run_xa):
+    write(project / "AGENTS.md", b"\xff\xfe TODO")
+    code, out, _ = run_xa("init", project)
+    assert code == 1 and out.splitlines()[-1] == CHECK
+
+
+def test_init_keeps_the_mcp_line_after_the_guide_line(home, project, run_xa):
+    write(project / ".mcp.json", json.dumps({"mcpServers": {"fs": {"command": "npx"}}}))
+    last = run_xa("init", project)[1].splitlines()[-2:]
+    assert last == [f"Next: AGENTS.md has 10 TODO lines. {ASK}", "MCP: run `xa mcp` to give every tool the same servers."]
+
+
+def test_init_does_not_copy_the_guide(home, project, run_xa):
+    assert run_xa("init", project)[0] == 0
+    assert not [rel for rel in tree_snapshot(project) if rel.endswith("guide.md")]

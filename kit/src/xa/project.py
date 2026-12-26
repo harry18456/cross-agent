@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from importlib.resources.abc import Traversable
 from pathlib import Path
 
-from xa import gitignore, instructions, mcp
+from xa import gitignore, guide, instructions, mcp
 from xa.fsutil import (
     LINK_WORD,
     REMOVE_LINK_COMMAND,
@@ -23,6 +23,7 @@ from xa.fsutil import (
     TextDoc,
     XaError,
     create_dir_link,
+    decode_for_display,
     delete_yourself,
     ensure_within,
     entry_state,
@@ -49,6 +50,7 @@ from xa.fsutil import (
     tree_hash,
 )
 from xa.homes import UserDirs, refuse_home_project
+from xa.markdown import todo_lines
 from xa.output import say
 from xa.report import render_diff
 
@@ -609,14 +611,20 @@ def _init_gitignore(home: Path, project: Path, scope: Scope, dry_run: bool) -> b
     return True
 
 
-def _init_instructions(home: Path, scope: Scope, project: Path, template: bytes, dry_run: bool) -> tuple[bool, int, int]:
-    """AGENTS.md and CLAUDE.md (see instructions.plan). Returns (done, files created, files left alone)."""
+def _init_instructions(
+    home: Path, scope: Scope, project: Path, template: bytes, dry_run: bool
+) -> tuple[bool, int, int, bytes | None]:
+    """AGENTS.md and CLAUDE.md (see instructions.plan).
+
+    Returns (done, files created, files left alone, the new AGENTS.md). The last one is None when
+    AGENTS.md stays as it is; a dry run gives what it would write.
+    """
     created = 0
     try:
         plan = instructions.plan(project, template)
     except (OSError, XaError) as exc:
         say(f"instructions: not done: {exc}", *(f"  {line}" for line in getattr(exc, "details", [])))
-        return False, 0, 0
+        return False, 0, 0, None
     for change in plan.changes:
         path, saved = project / change.rel, None
         new = not os.path.lexists(path)
@@ -625,13 +633,14 @@ def _init_instructions(home: Path, scope: Scope, project: Path, template: bytes,
                 saved = scope.write(path, change.data)
             except (OSError, XaError) as exc:
                 say(f"instructions: failed: could not write {change.rel}: {exc}")
-                return False, created, 0
+                return False, created, 0, None
         created += new
         verb = ("would create" if new else "would change") if dry_run else ("created" if new else "changed")
         note = f" (backup: {home_display(saved, home)})" if saved else ""
         say(f"{verb} {change.rel}{': ' if change.what else ''}{change.what}{note}")
     say(*(f"skipped {text}" for text in plan.left))
-    return True, created, len(plan.left)
+    agents = next((change.data for change in plan.changes if change.rel == instructions.AGENTS), None)
+    return True, created, len(plan.left), agents
 
 
 def run_init(
@@ -678,7 +687,7 @@ def run_init(
     say(*(f"skipped {rel_display(dest, project)} (already exists)" for dest in skipped))
 
     # 2. AGENTS.md and CLAUDE.md.
-    ok, created, left = _init_instructions(home, scope, project, agents_template.read_bytes(), dry_run)
+    ok, created, left, agents = _init_instructions(home, scope, project, agents_template.read_bytes(), dry_run)
 
     # 3. .gitignore entries.
     ok = _init_gitignore(home, project, scope, dry_run) and ok
@@ -693,7 +702,11 @@ def run_init(
     # 5. Summary.
     created += len(to_create)
     say(f"init: {created} file(s) {'to create' if dry_run else 'created'}, {len(skipped) + left} skipped.")
-    say("Next: run `xa doctor` to check the setup.")
+    todos = todo_lines(instructions.agents_text(project) if agents is None else decode_for_display(agents))
+    if todos:
+        say(f"Next: {guide.todo_note(len(todos))}. {guide.ASK_AN_AGENT}")
+    else:
+        say("Next: run `xa doctor` to check the setup.")
     has_source = os.path.lexists(project / mcp.SOURCE_NAME)
     if mcp.check_problems(project) if has_source else mcp.servers_without_source(project):
         say("MCP: run `xa mcp` to give every tool the same servers.")

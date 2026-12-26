@@ -3,7 +3,13 @@ from __future__ import annotations
 import pytest
 
 from xa import markdown
-from xa.markdown import find_references, parse_frontmatter, starts_with_frontmatter
+from xa.markdown import (
+    find_references,
+    parse_frontmatter,
+    starts_with_frontmatter,
+    todo_lines,
+)
+from xa.project import default_template_dir
 
 from .helpers import guard_network
 
@@ -142,3 +148,61 @@ def test_network_reference_judges_the_mention_not_the_folder_it_is_in(tmp_path, 
     seen = guard_network(monkeypatch)
     assert markdown.network_reference(target, tmp_path if home == "local" else SHARE_HOME) is expected
     assert seen == []
+
+
+# --- open TODO lines (xa init, xa doctor and xa guide) -----------------------------------------
+
+
+def test_every_todo_line_of_the_shipped_template_is_open():
+    template = (default_template_dir() / "AGENTS.md").read_text(encoding="utf-8")
+    numbers = todo_lines(template)
+    assert numbers == [n for n, line in enumerate(template.splitlines(), 1) if "TODO" in line]
+    assert len(numbers) == 10
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "<!--TODO-->",
+        "<!-- TODO (when the app starts): add rows for the source layout. -->",
+        "| Decisions | `docs/` <!-- `TODO`: the folder --> |",
+        "- Test: `TODO`",
+        "- Test: `TODO` (when package.json exists)",
+        "- Test: `TODO (when package.json exists): test command`",
+        "- Test: TODO (when package.json exists)",
+        "Setup:TODO.",
+        "- \u6e2c\u8a66\uff1a`TODO`\uff08\u7b49 package.json\uff09",  # Chinese text, with its own colon
+        "- \u6e2c\u8a66\uff1aTODO\u7b49 package.json",
+        "| Source layout | TODO |",
+        "|`TODO`|`docs/`|",
+        "- TODO: add the rules of this project",
+        "  * `TODO` (when there is code)",
+        "5. TODO",
+        "6) TODO",
+    ],
+)
+def test_a_todo_where_a_value_belongs_is_open(line):
+    assert todo_lines(f"# Title\n\n{line}\r\nmore\n") == [3]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "5. Never leave TODO comments in the code",
+        "Fix every `TODO` before a release",
+        "- Test: `pytest`, and look for TODO comments",
+        "- todo: this word is not the marker",
+        "- TODOs live in the issue tracker",
+        "| Open tasks | `TODO.md` |",
+        "- Open tasks: TODO/",
+        "- Before a commit, run `grep -rE 'FIXME|TODO' src`",
+        r"| Search | `grep 'FIXME\|TODO' src` |",
+        "<!-- Leave no TODO here. -->",
+    ],
+)
+def test_todo_in_running_text_is_not_open(line):
+    assert todo_lines(f"{line}\n") == []
+
+
+def test_a_todo_in_a_fenced_block_is_an_example():
+    assert todo_lines("```\n- Test: `TODO`\n```\n- Lint: `TODO`\n~~~\n<!-- TODO -->\n~~~\n") == [4]
