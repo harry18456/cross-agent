@@ -119,7 +119,13 @@ def test_status_warns_when_same_name_differs(home, run_xa):
     make_skill(home / ".copilot" / "skills", "demo", body=skill_text("demo", "Other text."))
     code, data = status_json(run_xa)
     assert code == 0
-    assert "skill-diverged" in codes(data)
+    finding = next(f for f in data["findings"] if f["code"] == "skill-diverged")
+    # They may differ on purpose: a real skill had one version per tool.
+    assert finding["level"] == "warning"
+    assert finding["fix"] == (
+        "Leave them if they differ on purpose, for example one version per tool. Otherwise keep one copy and update "
+        "or delete the others (`xa skills share` moves a Claude copy into ~/.agents/skills)."
+    )
 
 
 def test_status_info_when_agents_skill_missing_in_claude(home, run_xa):

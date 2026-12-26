@@ -332,8 +332,8 @@ def _findings(dirs: UserDirs, instances: list[Instance]) -> list[Finding]:
                     "warning",
                     "skill-diverged",
                     f"Skill {name} has different contents: {where}.",
-                    "Keep one copy and update or delete the others "
-                    "(`xa skills share` moves a Claude copy into ~/.agents/skills).",
+                    "Leave them if they differ on purpose, for example one version per tool. Otherwise keep one copy "
+                    "and update or delete the others (`xa skills share` moves a Claude copy into ~/.agents/skills).",
                 )
             )
         found = {i.dir: i for i in live}
