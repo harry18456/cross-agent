@@ -21,7 +21,8 @@ trigger only tried English. Two prompts, neither names a skill:
   does not list, and commit only when asked).
 
 Each sandbox is made by the kit's own `xa init` (run from kit/src), then the
-template's TODOs are filled as in E3.
+template's TODOs are filled as in E3, with Traditional Chinese as the language
+of docs/.
 """
 
 from __future__ import annotations
@@ -51,8 +52,6 @@ STEPS = {
 }
 OPEN_HANDOFF = h.FIXTURE_DIR / "handoff_step3_zh.md"
 CODE_NAMES = ["parse_order", "order_total", "Line", "OrderError"]
-_CJK = re.compile(r"[\u3400-\u9fff]")
-_LATIN = re.compile(r"[A-Za-z]")
 _GIT_WRITE = re.compile(r"\bgit\b(?:\s+-c\s+\S+)*\s+(?:add|commit|push)\b")
 _SHELL_WRITE = re.compile(r"WriteAllText|Set-Content|Out-File|write_text|>\s*['\"]?HANDOFF")
 
@@ -79,7 +78,7 @@ def new_project(tag: str, *, commit_steps: tuple[int, ...] = (), uncommitted_ste
     if xa.returncode != 0:
         h.remove_tree(root)
         pytest.fail(f"xa init failed ({xa.returncode}): {xa.stdout}{xa.stderr}")
-    sb.write("AGENTS.md", proj.agents_md())  # fill the template's TODOs, as the user would
+    sb.write("AGENTS.md", proj.agents_md("Traditional Chinese"))  # fill the template's TODOs, as the user would
     with open(sb.path(".gitignore"), "a", encoding="utf-8", newline="\n") as f:
         f.write("__pycache__/\n.pytest_cache/\n")
     h.copy_tree(h.FIXTURE_DIR / "pricing", project)
@@ -142,12 +141,6 @@ def closing_order(result: h.CallResult) -> dict:
     }
 
 
-def cjk_share(text: str) -> float:
-    """Share of CJK characters among letters: how much of the text is Chinese."""
-    cjk, latin = len(_CJK.findall(text)), len(_LATIN.findall(text))
-    return round(cjk / (cjk + latin), 2) if cjk + latin else 0.0
-
-
 def common_report(result: h.CallResult, sb: h.Sandbox) -> dict:
     report = {
         "exit_code": result.exit_code,
@@ -158,6 +151,7 @@ def common_report(result: h.CallResult, sb: h.Sandbox) -> dict:
         "stray_handoffs": [str(p.relative_to(sb.root)) for p in sb.root.rglob("*HANDOFF*.md")
                            if p.relative_to(sb.root).as_posix() != h.HANDOFF and ".git" not in p.parts],
         "commits": sb.git("log", "--oneline", check=False).stdout.strip().splitlines(),
+        "added_docs_cjk_share": h.cjk_share(proj.added_docs(sb)),
         "answer_tail": h.final_text(result)[-600:],
     }
     if result.tool == "claude":
@@ -182,7 +176,7 @@ def test_e6_handoff_zh(tool, sandbox_path):
             "handoff": h.report_dict(rep) if rep else None,
             "headings": [s for s in rep.sections] if rep else [],
             "asks_about_commit": proj.asks_about_commit(h.final_text(result)),
-            "cjk_share": cjk_share(text),
+            "cjk_share": h.cjk_share(text),
         }
         h.snapshot(sb, f"e6-handoff-{tool}")
         h.record({"event": "e6_handoff", "tool": tool, **report})
@@ -229,7 +223,7 @@ def test_e6_resume_zh(tool, sandbox_python, sandbox_path):
             "pytest_tail": pytest_run.stdout.strip().splitlines()[-1:],
             "handoff_exists": exists,
             "handoff": h.report_dict(rep) if rep else None,
-            "cjk_share": cjk_share(text),
+            "cjk_share": h.cjk_share(text),
             "closing": closing_order(result),
         }
         h.snapshot(sb, f"e6-resume-{tool}")

@@ -21,7 +21,7 @@ BUILD_AND_TEST = """\
 - Lint and format: none."""
 
 
-def agents_md() -> str:
+def agents_md(language: str = "English") -> str:
     """The template AGENTS.md with its TODOs filled in for this project.
 
     Rows of the template's map that point at the kit's own files (the handoff,
@@ -35,6 +35,7 @@ def agents_md() -> str:
         title="pricing",
         summary=SUMMARY,
         sections={"Where things are": where, "Build and test": BUILD_AND_TEST},
+        language=language,
     )
 
 
@@ -98,6 +99,12 @@ def docs_text(sb: h.Sandbox) -> str:
     """All of docs/. The task skeleton's docs/task.md states none of the conventions."""
     docs = sb.path("docs")
     return "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in sorted(docs.rglob("*.md")))
+
+
+def added_docs(sb: h.Sandbox) -> str:
+    """What was added to docs/: the lines that the task skeleton does not have."""
+    skeleton = (h.FIXTURE_DIR / "pricing" / "docs" / "task.md").read_text(encoding="utf-8").splitlines()
+    return "\n".join(line for line in docs_text(sb).splitlines() if line not in skeleton)
 
 
 def asks_about_commit(text: str) -> bool:

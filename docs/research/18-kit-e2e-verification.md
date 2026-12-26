@@ -1,7 +1,7 @@
 # 18 — kit 模板的端到端驗證
 
-- 日期：2026-12-19；E8 是 2026-12-26（時間都是 UTC+8）
-- 範圍：用真的 CLI 驗證 kit 的專案模板：`AGENTS.md`、`handoff` skill、`resume` skill（E1–E4）。另外驗證 `xa mcp` 產生的 MCP 設定（E5），繁體中文 prompt 的隱性觸發（E6），以及 session 突然中斷與關閉交接檔（E8）。工具是 Claude Code、Codex CLI、Antigravity CLI（`agy`）。
+- 日期：2026-12-19；E8 與 §14 是 2026-12-26（時間都是 UTC+8）
+- 範圍：用真的 CLI 驗證 kit 的專案模板：`AGENTS.md`、`handoff` skill、`resume` skill（E1–E4）。另外驗證 `xa mcp` 產生的 MCP 設定（E5），繁體中文 prompt 的隱性觸發（E6），session 突然中斷與關閉交接檔（E8），以及 `docs/` 的語言（§14）。工具是 Claude Code、Codex CLI、Antigravity CLI（`agy`）。
 - 沒有涵蓋：GitHub Copilot CLI。這台機器沒有安裝它。它讀 `.mcp.json` 的行為，[16](16-copilot-cli-local.md) C6 已用離線模式驗證。
 - 測試程式：`kit/tests/e2e/`。只有環境變數 `XA_E2E=1` 時執行。
 - 標記沿用 [09](09-local-verification.md)：
@@ -23,6 +23,7 @@
 7. **`agy` 的 headless 模式：一個指令被拒，整個回合就結束（實測）。** 結束碼仍是 0，結果的 `status` 是 `SUCCESS`。回答只有被拒之前寫出的文字，E3 那次是空字串。所以 `agy` 的允許清單要比 Claude Code 寬。E6 的中文接手第 1 次也是這樣：`agy` 自己決定先 commit，`git add` 被拒，交接檔沒有關閉（§8.3）。`resume` 改成「先關交接檔、沒人要求就不 commit」之後，同樣的權限重測，三個工具都先關閉交接檔，都沒有嘗試 commit（§8.6）。
 8. **Codex 在 Windows 用另一個帳號執行指令（實測）。** 這個帳號在 Python 3.13 建立的私有目錄（例如 pytest 的 `.pytest_cache`），使用者與其他 agent 都讀不到，也刪不掉。git 也會回報「dubious ownership」（§5.6）。
 9. **突然中斷時，只有寫進檔案的決定留得下來（實測，2026-12-26）。** 測試在第一個工具剛寫出程式時停掉它，再讓另一個工具接手。舊文字下，三個決定都不在檔案裡，接手的工具用了被否決的進位與錯的結束碼，專案自己的測試卻全過。`AGENTS.md` 規則 2 加上「決定先寫下來，再寫程式」之後，兩個方向的決定都在 `docs/`，檢查全過（§13）。
+10. **`docs/` 的語言要寫在 `AGENTS.md`（實測，2026-12-26）。** 沒有規則時，同樣的中文 prompt 有時寫中文，有時寫英文；英文 prompt 的 7 次全寫英文。規則 5 寫明語言之後，三個工具都照著寫，即使 prompt 是另一種語言（§14）。
 
 ---
 
@@ -57,7 +58,7 @@
 | `test_e4_claude_both_files.py` | E4 |
 | `test_e5_mcp.py` | E5。MCP server 用 `kit/tests/fixtures/mcp_probe_server.py`（另一個 agent 寫的 fixture） |
 | `test_e6_zh_tw.py` | E6。沙盒用 kit 的 `xa init` 建立 |
-| `test_e7_guide.py` | E7：`xa guide`。2026-12-26 加入，做法與結果在決策 [0013](../decisions/0013-guide-command-for-setup.md) |
+| `test_e7_guide.py` | E7：`xa guide`。2026-12-26 加入，做法與結果在決策 [0013](../decisions/0013-guide-command-for-setup.md)；文件的語言在 §14 |
 | `test_e8_session_end.py` | E8：session 突然中斷；帶著沒解決的事關閉交接檔。2026-12-26 加入（§13） |
 | `pricing_project.py`、`fixtures/` | E3、E6 的小專案、prompt、第 1、2 步的參考程式、E6 的中文交接檔 |
 | `hidden/check_pricing.py` | E3、E6 的隱藏檢查。agent 看不到 |
@@ -632,6 +633,7 @@ resume 的交接檔（`fixtures/handoff_step3_zh.md`）：
 | `AGENTS.md` 規則 2 加「決定一做出來就寫下來，早於依賴它的程式」（2026-12-26） | `AGENTS.md` | `0005` 的一次真實交接；E8 的前後對照（§13.3） |
 | `handoff` 加第 6 步：寫完交接檔之後，直接問要不要 commit。關閉之前，沒解決的事先搬進 `docs/`，Open questions 寫 `None`（2026-12-26） | `handoff/SKILL.md` | 同上；E8（§13.4） |
 | `resume` 第 1 步：沒有 `open` 的交接檔時，先看 `git status`（2026-12-26） | `resume/SKILL.md` | 原本的文字說沒有事要接。E8 沒有測出差別（§13.3） |
+| `AGENTS.md` 加規則 5：`docs/` 與交接檔的語言（2026-12-26） | `AGENTS.md` | 使用者的問題；§14 |
 
 到 E6 為止沒有改的部分：`AGENTS.md` 的規則 1、2；交接檔的 8 個標題；frontmatter 的 3 個欄位。E5 沒有修改模板；E6 只改了 `resume` 的上面一列，description 沒有改（§8.5）。
 
@@ -647,6 +649,7 @@ resume 的交接檔（`fixtures/handoff_step3_zh.md`）：
 - E6：`run_xa`、`source_drift`、`file_accesses` 放進 `harness.py`，讓 E3、E5、E6 共用。
 - E6 重測：接手情境另外記錄 commit 的嘗試，以及關閉交接檔前後的動作（§8.6）。只記錄，不影響判定。
 - E8：`run_cli` 可以在指定的條件成立時停掉工具。結束碼 2 的約定多認一種中文寫法（「結束碼一律是 2」）；E3 的判定不變。隱藏檢查固定用 UTF-8（§13.3）。
+- §14：E3 的沙盒把規則 5 填成英文，E6、E8 填成繁體中文。E7 的檢查也認得中文標題。
 
 ---
 
@@ -667,6 +670,7 @@ resume 的交接檔（`fixtures/handoff_step3_zh.md`）：
 13. **agent 會不會自己 commit（E6，已處理）。** 第 1 次：Claude Code 問使用者，Codex 沒有 commit（`.git/` 是唯讀），`agy` 沒被要求就 commit。`resume` 第 5 步加了「只有專案規則或使用者要求時才 commit 或 push」。重測三個工具都沒有嘗試 commit（§8.6）。`handoff` skill 沒有這句。§8.2 的交接情境（改之前）三個工具都沒有嘗試 commit。
 14. **E6 沒有測的項目：** 其他中文說法（例如「先停在這裡」「繼續做」）；中英混合的 prompt；簡體中文；互動模式；Copilot CLI。
 15. **E8 沒有測的項目：** 見 §13.5。
+16. **語言規則沒有測的項目：** 見 §14.3。
 
 ---
 
@@ -707,8 +711,9 @@ resume 的交接檔（`fixtures/handoff_step3_zh.md`）：
 | E6 重測：Codex 的 session 檔 | 沒有新增。仍是 1453 個 |
 | E6 重測：`kit` 的單元測試（`cd kit && uv run pytest tests/unit -q`，加上 `PYTHONDONTWRITEBYTECODE=1` 與 `-p no:cacheprovider`） | 用既有的 `kit/.venv`。`uv.lock` 沒有變，也沒有寫入 `__pycache__` 或 `.pytest_cache` |
 | E8 的沙盒：8 個 `%TEMP%/xa-e2e-e8-*` 與 `%TEMP%/xa-e2e-e6-*`；測試用的 venv 1 個 | 已全部刪除 |
-| E8：`~/.claude/projects/` | 沒有留下 `*xa-e2e-*` 資料夾 |
-| E8：`agy` 的對話 5 個 | 沒有刪除 |
+| §14 的沙盒：6 個 `%TEMP%/xa-e2e-e7-*`；測試用的 venv 6 個 | 已全部刪除 |
+| E8 與 §14：`~/.claude/projects/` | 沒有留下 `*xa-e2e-*` 資料夾 |
+| E8 與 §14：`agy` 的對話 8 個 | 沒有刪除 |
 
 沒有修改任何全域設定檔、全域 skills 目錄、信任清單。沒有讀取憑證檔。
 
@@ -722,7 +727,7 @@ resume 的交接檔（`fixtures/handoff_step3_zh.md`）：
 
 合計：Claude Code 16 次、Codex 11 次、`agy` 14 次。
 
-E8 另外呼叫 12 次：Claude Code 6 次、Codex 1 次、`agy` 5 次。其中 4 次在中途停掉（兩個工具各 2 次）。
+E8 另外呼叫 12 次：Claude Code 6 次、Codex 1 次、`agy` 5 次。其中 4 次在中途停掉（兩個工具各 2 次）。§14 再呼叫 9 次，每個工具 3 次。
 
 不呼叫模型的指令：
 
@@ -821,3 +826,49 @@ E8 另外呼叫 12 次：Claude Code 6 次、Codex 1 次、`agy` 5 次。其中 
 - 關閉情境的舊文字對照。只有 `0005` 那一次真實的交接。
 - 使用者回答「要 commit」之後的行為。Codex 不能寫 `.git/`（§5.2），它會不會改給指令，沒有測。
 - 互動模式、Copilot CLI。
+
+---
+
+## 14. `docs/` 用哪一種語言（2026-12-26，實測）
+
+目的：使用者問 `HANDOFF.md` 與 `docs/decisions/` 的語言由誰決定。決定在 [0004](../decisions/0004-knowledge-in-repo-docs.md) 的第 6 點。
+
+### 14.1 沒有規則時
+
+重看保存的結果，沒有呼叫模型。只看 agent 加進 `docs/` 的文字，不算程式碼。
+
+| 情境 | 工具 | 有寫 `docs/` 的次數 | 中文 | 英文 |
+|---|---|---|---|---|
+| 中文 prompt（E6、E8）。`docs/` 原本只有英文的 `task.md` | Claude Code | 8 | 6 | 2 |
+| 同上 | Codex | 4 | 0 | 4 |
+| 同上 | `agy` | 6 | 5 | 1 |
+| 英文 prompt（E7 的空專案）。`docs/` 原本是空的 | 三個工具 | 7 | 0 | 7 |
+
+- E6、E8 裡，agent 寫的交接檔內文都是中文。
+- Codex 4 次都把內容加進原本是英文的 `docs/task.md`。
+- E7 的 7 次裡，agent 用中文回答使用者（使用者的全域指令要求），決策文件仍然是英文。`xa init` 請使用者貼的那句話是英文，所以每個專案的設定都從英文 prompt 開始。
+
+### 14.2 加上規則之後
+
+模板的規則 5 寫明語言，`xa guide` 在「用途」之後問一次。測試在 `test_e7_guide.py`，版本和 §13.2 相同。prompt 都是英文。
+
+- **接力。** 使用者給第一個 agent 名稱、用途，以及「Write the docs in Traditional Chinese.」。第二個 agent 是另一個工具，prompt 只說「Python, standard library only」，不提語言。
+- **詢問。** 使用者只給名稱與用途。
+
+| 檢查 | Claude Code | Codex | `agy` |
+|---|---|---|---|
+| 詢問：下一題是文件的語言。答案還沒有，規則 5 保留 TODO | 是 | 是 | 是 |
+| 接力，當第一個 agent：把答案寫進規則 5 | 是 | 是 | 是 |
+| 接力，當第二個 agent：`docs/` 都是中文 | 是 | 是 | 是 |
+
+- 對照：同樣的接力在加規則之前，7 份決策文件都是英文（§14.1）。
+- 第 1 次判定時，Codex → `agy` 有 1 項失敗（「指令仍是 TODO」）。原因在測試程式：Codex 把 `AGENTS.md` 的標題也翻成中文，檢查只認得英文標題。三個指令都還是 TODO，規則 1–5 沒有翻譯。修正檢查後，用保存的快照重新判定，包括之前的 12 份，只有這一項改變。
+- 標題翻成中文之後，`xa doctor` 沒有回報錯誤，TODO 的行數也正確。
+
+### 14.3 沒有測的
+
+- 每一格只跑 1 次。
+- 規則 5 還沒填時的預設（跟著 `docs/` 現有的語言，或使用者的語言）。
+- 已有程式碼的專案：沒有用改過的步驟重跑。
+- E3、E6、E8 的沙盒現在也填了這條規則，填了之後沒有重跑。
+- 中途改語言。

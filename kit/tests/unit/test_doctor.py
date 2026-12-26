@@ -257,7 +257,7 @@ def test_a_new_project_has_only_the_todo_finding(home, project, run_xa):
     assert run_xa("init", project)[0] == 0
     code, findings = run(run_xa, project, "--no-global")
     assert code == 0 and codes(findings) == ["agents-md-todo"]
-    assert findings[0]["message"].startswith("AGENTS.md has 10 TODO lines: 1, 3, ")
+    assert findings[0]["message"].startswith("AGENTS.md has 11 TODO lines: 1, 3, ")
 
 
 def test_the_home_folder_gets_no_todo_finding(home, run_xa):

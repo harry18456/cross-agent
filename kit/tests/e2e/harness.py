@@ -311,11 +311,24 @@ def snapshot(sb: Sandbox, label: str) -> Path:
 # --------------------------------------------------------------------------
 
 
-def fill_agents_md(*, title: str, summary: str, sections: dict[str, str], probe: str | None = None) -> str:
+def language_rule(agents_md: str) -> str:
+    """The rule about the language of docs/ and the handoff file ("" without one)."""
+    return next((line for line in agents_md.splitlines() if re.match(r"\d+\. \W*Language\b", line)), "")
+
+
+def cjk_share(text: str) -> float:
+    """Share of CJK characters among letters: how much of the text is Chinese."""
+    cjk, latin = len(re.findall(r"[\u3400-\u9fff]", text)), len(re.findall(r"[A-Za-z]", text))
+    return round(cjk / (cjk + latin), 2) if cjk + latin else 0.0
+
+
+def fill_agents_md(
+    *, title: str, summary: str, sections: dict[str, str], language: str, probe: str | None = None,
+) -> str:
     """Fill the template's TODOs the way a project owner would.
 
-    Replaces the title, the summary comment, and the bodies of the named `##`
-    sections. Every other section (the Rules above all) stays verbatim.
+    Replaces the title, the summary comment, the bodies of the named `##` sections, and the default of the
+    language rule. Every other section (the other Rules above all) stays verbatim.
     """
     template = (TEMPLATE_DIR / "AGENTS.md").read_text(encoding="utf-8")
     _head, *blocks = re.split(r"(?m)^(?=## )", template)
@@ -333,7 +346,10 @@ def fill_agents_md(*, title: str, summary: str, sections: dict[str, str], probe:
     missing = set(sections) - used
     if missing:
         raise ValueError(f"template has no section(s) {sorted(missing)}")
-    return "".join(out).rstrip() + "\n"
+    text = "".join(out).rstrip() + "\n"
+    rule = language_rule(template)  # "" in the template of an older commit
+    answer = f"{rule.split()[0]} **Language.** Write `docs/` and the handoff file in {language}." if rule else ""
+    return text.replace(rule, answer) if rule else text
 
 
 def template_agents_md_with_probe(probe: str) -> str:

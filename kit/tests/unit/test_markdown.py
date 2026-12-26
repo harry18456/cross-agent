@@ -157,7 +157,7 @@ def test_every_todo_line_of_the_shipped_template_is_open():
     template = (default_template_dir() / "AGENTS.md").read_text(encoding="utf-8")
     numbers = todo_lines(template)
     assert numbers == [n for n, line in enumerate(template.splitlines(), 1) if "TODO" in line]
-    assert len(numbers) == 10
+    assert len(numbers) == 11
 
 
 @pytest.mark.parametrize(

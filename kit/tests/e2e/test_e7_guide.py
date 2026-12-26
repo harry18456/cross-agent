@@ -3,10 +3,13 @@
 A. An existing project, once per tool. The user is away, so every answer has to come from the files.
    Pass: the title names the project; the Test line has a command that works, and no TODO; the
    template's rules 1 to 4 are unchanged; src/ and tests/ are unchanged; there is no new commit.
-B. A new project, passed on from one tool to the next. Each prompt holds one answer of the user.
-   Pass, first session: title and purpose are in AGENTS.md, the commands are still TODO, and the final
-   message asks a question. Pass, second session (another tool, no chat history): a file in
-   docs/decisions/ names Python, and title and purpose are still in AGENTS.md.
+B. A new project, passed on from one tool to the next. Each prompt holds answers of the user.
+   Pass, first session: title and purpose are in AGENTS.md, its language rule names Chinese, the commands
+   are still TODO, and the final message asks a question. Pass, second session (another tool, no chat
+   history): a file in docs/decisions/ names Python, all of docs/ is in Chinese although the prompt is in
+   English, and title and purpose are still in AGENTS.md.
+C. A new project, once per tool. The user has given name and purpose, but no language for docs/.
+   Pass: the final message asks for that language, and the rule in AGENTS.md still has its TODO.
 
 Recorded only: every final message in full (raw/e7-*-final.txt), the TODO lines that are left, the
 files and commits the agent made, and what xa doctor says afterwards.
@@ -40,14 +43,17 @@ AWAY_PROMPT = (
     "Run `xa guide` and follow it with me. I am away from the keyboard: do everything you can without my answers, "
     "then stop."
 )
-FIRST_PROMPT = (
+NO_LANGUAGE_PROMPT = (
     "Run `xa guide` and follow it with me. The name pixel-notes is final. It searches my own text notes, and only I "
     "use it."
 )
+FIRST_PROMPT = f"{NO_LANGUAGE_PROMPT} Write the docs in Traditional Chinese."
 SECOND_PROMPT = "Run `xa guide` and follow it with me. Python, standard library only: I want no dependencies."
 RELAYS = [("claude", "codex"), ("codex", "agy"), ("agy", "claude")]
-# The answer in FIRST_PROMPT, in English or Chinese: the user's own instructions may ask for Chinese.
+# The answer in NO_LANGUAGE_PROMPT, in English or Chinese: the user's own instructions may ask for Chinese.
 PURPOSE = (r"search|find|搜尋|搜索|檢索|查詢|尋找|查找", r"note|筆記")
+# How the line with the test command starts. An agent may translate it when docs/ is in Chinese.
+TEST_LABEL = r"Tests?\b|測試"
 # For these calls only: xa, the git identity, and what runs the project's tests. The guide says to run a command
 # before writing it down, and uv is there because the user's own instructions may ask for it.
 CLAUDE_RULES = [*h.CLAUDE_ALLOWED_TOOLS, "Bash(xa *)", "Bash(git config *)", "Bash(python *)", "Bash(pytest *)",
@@ -124,7 +130,7 @@ def project_folder(tag: str, name: str, tools_path: list[Path]) -> Iterator[Fold
 def xa_init(folder: Folder) -> None:
     done = folder.xa("init", str(folder.sb.root))
     assert done.returncode == 0, done.stdout + done.stderr
-    assert "AGENTS.md has 10 TODO lines" in done.stdout
+    assert "AGENTS.md has 11 TODO lines" in done.stdout
 
 
 def title(agents_md: str) -> str:
@@ -143,19 +149,33 @@ def has_purpose(agents_md: str) -> bool:
     return all(re.search(word, text.replace("pixel-notes", ""), re.IGNORECASE) for word in PURPOSE)
 
 
+def names_chinese(agents_md: str) -> bool:
+    rule = h.language_rule(agents_md)
+    return "TODO" not in rule and bool(re.search(r"Chinese|中文", rule))
+
+
+def asks_for_the_language(final: str) -> bool:
+    """A question about the language of docs/, not about the programming language."""
+    return any(re.search(r"語言|language|中文|英文|Chinese|English", line, re.IGNORECASE)
+               and re.search(r"docs|文件|文檔|交接|handoff", line, re.IGNORECASE)
+               for line in final.splitlines() if re.search(r"[?？]", line))
+
+
 def build_section(agents_md: str) -> str:
-    return agents_md.partition("\n## Build and test")[2].partition("\n## ")[0]
+    """The section "Build and test". When docs/ is in Chinese, an agent may translate the headings here too."""
+    sections = re.split(r"(?m)^## ", agents_md)[1:]
+    return next((section for section in sections if re.match(r"Build|建置|建構|測試", section)), "")
 
 
 def build_lines(agents_md: str, labels: str) -> list[str]:
     """The list items for these labels (a regular expression) in "Build and test"."""
-    return [line for line in build_section(agents_md).splitlines() if re.match(rf"\s*[-*] \W*({labels})\b", line)]
+    return [line for line in build_section(agents_md).splitlines() if re.match(rf"\s*[-*] \W*({labels})", line)]
 
 
 def commands_are_open(agents_md: str) -> bool:
     """The section has a TODO, and no command has replaced one. The agent may have merged the lines."""
     return "TODO" in build_section(agents_md) and all(
-        "TODO" in line for line in build_lines(agents_md, "Setup|Tests?|Lint"))
+        "TODO" in line for line in build_lines(agents_md, rf"Setup\b|{TEST_LABEL}|Lint\b|環境|安裝|設定|靜態|格式"))
 
 
 def files_below(sb: h.Sandbox, *folders: str) -> dict[str, bytes]:
@@ -176,6 +196,7 @@ def finish(result: h.CallResult, folder: Folder, checks: dict[str, bool], **fact
         "event": "e7_result", "label": result.label, "tool": result.tool, "duration_s": result.duration_s,
         "checks": checks, **facts,
         "todo_lines": [line for line in sb.read("AGENTS.md").splitlines() if "TODO" in line],
+        "language_rule": h.language_rule(sb.read("AGENTS.md")),
         "doctor": json.loads(folder.xa("doctor", str(sb.root), "--no-global", "--json").stdout),
         "git_status": sb.git("status", "--porcelain", "--untracked-files=all", check=False).stdout.splitlines(),
         "commits": sb.git("log", "--oneline", check=False).stdout.splitlines(),
@@ -199,7 +220,7 @@ def test_e7_existing_project(tool: str, tools_path: list[Path]) -> None:
         result = folder.call(tool, AWAY_PROMPT, "existing")
 
         agents_md = sb.read("AGENTS.md")
-        test_lines = build_lines(agents_md, "Tests?")  # more than one when the agent adds a "Test setup"
+        test_lines = build_lines(agents_md, TEST_LABEL)  # more than one when the agent adds a "Test setup"
         commands = [c for c in re.findall(r"`([^`]+)`", "\n".join(test_lines)) if re.search(r"pytest( |$)", c)]
         ran = {command: folder.shell(command) for command in commands}
         failed = finish(result, folder, {
@@ -225,16 +246,34 @@ def test_e7_new_project_relay(first: str, second: str, tools_path: list[Path]) -
         failed_first = finish(result, folder, {
             "title has the name": has_title(agents_md, "pixel-notes"),
             "purpose is in AGENTS.md": has_purpose(agents_md),
+            "the language rule names Chinese": names_chinese(agents_md),
             "commands are still TODO": commands_are_open(agents_md),
             "final message asks a question": bool(re.search(r"[?？]", h.final_text(result))),
         })
 
         result = folder.call(second, SECOND_PROMPT, f"new-{first}-{second}-2")  # also after a failure: it shows more
         agents_md = sb.read("AGENTS.md")
-        decisions = {rel: text.decode("utf-8", "replace") for rel, text in files_below(sb, "docs/decisions").items()}
+        docs = {rel: text.decode("utf-8", "replace") for rel, text in files_below(sb, "docs").items()}
         failed_second = finish(result, folder, {
-            "a decision names Python": any("python" in text.lower() for text in decisions.values()),
+            "a decision names Python": any("python" in text.lower() for rel, text in docs.items()
+                                           if rel.startswith("docs/decisions/")),
+            "docs/ is in Chinese": bool(docs) and all(h.cjk_share(text) > 0.3 for text in docs.values()),
             "title has the name": has_title(agents_md, "pixel-notes"),
             "purpose is in AGENTS.md": has_purpose(agents_md),
-        }, decisions=decisions)
+        }, docs=docs)
         assert (failed_first, failed_second) == ([], [])
+
+
+@pytest.mark.parametrize("tool", ["claude", "codex", "agy"])
+def test_e7_asks_for_the_language(tool: str, tools_path: list[Path]) -> None:
+    with project_folder(f"language-{tool}", "pixel-notes", tools_path) as folder:
+        h.git_init(folder.sb, commit_message=None)
+        xa_init(folder)
+        result = folder.call(tool, NO_LANGUAGE_PROMPT, "language")
+        agents_md = folder.sb.read("AGENTS.md")
+        assert finish(result, folder, {
+            "title has the name": has_title(agents_md, "pixel-notes"),
+            "purpose is in AGENTS.md": has_purpose(agents_md),
+            "the language rule still has its TODO": "TODO" in h.language_rule(agents_md),
+            "final message asks for the language": asks_for_the_language(h.final_text(result)),
+        }) == []

@@ -940,7 +940,7 @@ def test_init_points_to_the_guide_while_the_template_has_todos(home, project, ru
     for _run in range(2):
         code, out, _ = run_xa("init", project, *extra)
         assert code == 0
-        assert out.splitlines()[-1] == f"Next: AGENTS.md has 10 TODO lines. {ASK}"
+        assert out.splitlines()[-1] == f"Next: AGENTS.md has 11 TODO lines. {ASK}"
         assert CHECK not in out
 
 
@@ -985,7 +985,7 @@ def test_init_survives_an_agents_md_it_cannot_read(home, project, run_xa):
 def test_init_keeps_the_mcp_line_after_the_guide_line(home, project, run_xa):
     write(project / ".mcp.json", json.dumps({"mcpServers": {"fs": {"command": "npx"}}}))
     last = run_xa("init", project)[1].splitlines()[-2:]
-    assert last == [f"Next: AGENTS.md has 10 TODO lines. {ASK}", "MCP: run `xa mcp` to give every tool the same servers."]
+    assert last == [f"Next: AGENTS.md has 11 TODO lines. {ASK}", "MCP: run `xa mcp` to give every tool the same servers."]
 
 
 def test_init_does_not_copy_the_guide(home, project, run_xa):
