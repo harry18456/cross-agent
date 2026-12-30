@@ -1,0 +1,233 @@
+# 25 把 xa 包成 Claude Code plugin 的實測（Windows）
+
+- 日期：2026-12-30（時間都是 UTC+8）
+- 執行者：主 agent（一個 Claude Code session）。§9 的官方文件由子 agent 讀取。
+- 目的：回答 `../README.md`「範圍較小的問題」第 2 項中 Claude Code 的部分。
+  - 不安裝 xa，plugin 能不能直接執行它。
+  - plugin 的 `bin/` 在哪些地方可以直接用指令名呼叫。
+  - `SessionStart` hook 能不能呼叫 xa，輸出去哪裡。
+  - 要不要把 xa 做成執行檔。
+- 方法摘要：測試用的 plugin 放在暫存資料夾，用 `claude --plugin-dir` 載入。沒有安裝 plugin，沒有修改 `~/.claude`。xa 一律加 `--home <假 home>`。
+- 費用：§3 到 §8 的 headless 呼叫（`claude -p`，模型 haiku）共 8 次，合計約 US$0.05。§10 的另計。
+- 決定寫在 `../decisions/0014-claude-code-plugin.md`。
+
+## 0. 重點
+
+1. **不安裝也能執行 xa（實測）。** `python -I -B <資料夾>` 就能跑，資料夾裡是 `__main__.py` 與 `xa/`。Python 3.11、3.12、3.13、3.14 都通過。
+2. **plugin 的 `bin/` 在 Bash tool 與 PowerShell tool 的 PATH 上，排在最後（實測）。** 同一台機器另外用 `uv tool install` 裝過 xa 時，先被找到的是那一份。
+3. **hook 的指令找不到 `bin/` 裡的程式（實測）。** 只寫指令名會失敗。寫完整路徑 `"${CLAUDE_PLUGIN_ROOT}/bin/<名稱>"` 可以。
+4. **`SessionStart` hook 的工作目錄是啟動 Claude Code 的資料夾，stdout 會送到模型（實測）。** 模型看到的是 `SessionStart:startup hook success: <stdout>`。
+5. **凍結成單一執行檔比直接用 Python 慢（實測）。** PyInstaller 單檔 8.6 MB，啟動約 795 ms；Python 資料夾約 94 ms。
+6. **經過管線的輸出預設是 cp950（實測，這台機器）。** PowerShell tool 把中文路徑顯示成亂碼。加 `-X utf8` 之後，兩個 tool 都正確。
+7. **這個 repo 沒有 git tag，`__version__` 從第一個 commit 起沒有變過（實測）。**
+
+## 1. 版本
+
+| 項目 | 版本 |
+|---|---|
+| 作業系統 | Windows 11 Home 10.0.26300 |
+| Claude Code | 2.1.358 |
+| xa | 0.1.0（commit `703351d`） |
+| Python | 3.13.14（Microsoft Store）；uv 管理的 3.11.11、3.12.12、3.14.2 |
+| uv | 0.12.19 |
+| Git for Windows | 2.45.1（bash 5.2.26） |
+| PowerShell | 7.7.1 |
+| PyInstaller | 6.22.3（用 `uvx` 執行，搭配 Python 3.12.12） |
+
+## 2. 方法
+
+### 2.1 測試用的 plugin
+
+名稱是 `xa-probe`。內容：
+
+| 檔案 | 內容 |
+|---|---|
+| `.claude-plugin/plugin.json` | 只有 `name`、`version`、`description` |
+| `lib/__main__.py` | `from xa.cli import main`，再 `sys.exit(main())` |
+| `lib/xa/` | `kit/src/xa` 的複本 |
+| `bin/xa`、`bin/xaprobe` | sh 腳本：印一行標記，再 `exec python -I -B "$here/../lib" "$@"` |
+| `bin/xa.cmd`、`bin/xaprobe.cmd` | 批次檔：印一行標記，再 `python -I -B "%~dp0..\lib" %*` |
+| `skills/where/SKILL.md` | 內文印出 `${CLAUDE_PLUGIN_ROOT}` 與 `${CLAUDE_SKILL_DIR}`；`disable-model-invocation: true` |
+| `hooks/hooks.json` | 4 個 `SessionStart` handler（§5） |
+
+`xaprobe` 是不會和其他程式重複的名稱。原因見 §3。
+
+### 2.2 呼叫方式
+
+```bash
+claude -p --model haiku --plugin-dir <plugin> --max-turns <N> --output-format json "<prompt>" < /dev/null
+```
+
+- hook 的測試多加 `--setting-sources project`，讓使用者層設定裡的 hook 不執行。
+- hook 的結果不看模型的回覆。每個 handler 把結果寫進專案資料夾的檔案，另外用 `--output-format stream-json --verbose` 讀 `hook_response` 事件。
+
+### 2.3 副作用
+
+- 每次 headless 呼叫，Claude Code 在 `~/.claude/projects/` 留下一筆 session 紀錄。
+- `uvx` 把 PyInstaller 與 6 個相依套件下載到 uv 的快取。
+- 這個 repo 與 `~/.claude` 的設定都沒有改動。
+
+## 3. 不安裝就執行 xa
+
+全部實測。
+
+| 做法 | 指令 | 結果 |
+|---|---|---|
+| 設定 `PYTHONPATH` | `PYTHONPATH=kit/src python -m xa --version` | 通過 |
+| uv 指定版本 | `uv run --no-project --python 3.11 python -m xa --version` | 通過 |
+| zipapp | `python xa.pyz …`，檔案 298,121 bytes | `--version`、`guide`、`init --dry-run` 通過 |
+| 資料夾 | `python -I -B <資料夾> …` | `--version`、`guide` 通過 |
+
+- 資料夾形式有 24 個檔，共 294,565 bytes。
+- 資料夾形式加 `-I`，在 Python 3.11.11、3.12.12、3.13.14、3.14.2 都印出 `xa 0.1.0`。
+- 模板讀得到：xa 用 `importlib.resources.files("xa")` 讀模板，zipapp 與資料夾形式的 `guide`、`init --dry-run` 都正常。
+- xa 沒有假設自己怎麼被安裝：在 `kit/src/xa` 搜尋 `sys.executable`、`importlib.metadata`、`uv tool`、`pip install`、`__file__`，沒有結果。
+
+`-I`（隔離模式）的作用：
+
+| 情況 | 結果 |
+|---|---|
+| `PYTHONPATH` 指向一個放了假 `argparse.py` 的資料夾，不加 `-I` | 假模組被載入，exit 1 |
+| 同上，加 `-I` | 正常 |
+
+`uv` 的選項（`uv run --help`）：`--no-python-downloads` 或環境變數 `UV_PYTHON_DOWNLOADS=never` 會關閉自動下載 Python。
+
+## 4. plugin 的 `bin/`
+
+全部實測，用 `--plugin-dir` 載入。
+
+| 問題 | 結果 |
+|---|---|
+| `claude plugin validate` | 通過。訊息：`Claude Code loads plugins with files in bin/, but claude.ai refuses them.` |
+| Bash tool 的 PATH 有沒有 `bin/` | 有 |
+| PowerShell tool 的 PATH 有沒有 `bin/` | 有 |
+| `bin/` 在 PATH 的位置 | 最後一個。這台機器是 81 個中的第 81 個 |
+| Bash tool 執行 `xaprobe` | 執行了沒有副檔名的 sh 腳本，成功 |
+| PowerShell tool 執行 `xaprobe` | 執行了 `xaprobe.cmd`，成功 |
+
+- `uv tool install` 把 xa 裝在 `~/.local/bin`。它在這台機器的 PATH 是第 57 個，排在 plugin 的 `bin/` 前面。
+- 所以只寫 `xa` 時，執行的是 `uv tool install` 的那一份。第一次測試用的名稱是 `xa`，包裝檔的標記沒有出現，才改用 `xaprobe`。
+
+skill 內文的變數（實測）：
+
+- `${CLAUDE_PLUGIN_ROOT}` 與 `${CLAUDE_SKILL_DIR}` 在 skill 內文被換成絕對路徑，格式是 `C:/...`（正斜線）。
+- `disable-model-invocation: true` 的 skill 可以用 `claude -p "/xa-probe:where"` 呼叫。
+- skill 被呼叫時，模型在內文前面多收到一行 `Base directory for this skill: <skill 的資料夾>`。這一行的路徑用反斜線。所以 skill 內文可以用相對路徑指向同一個 plugin 的其他檔案。
+- 這些替換只發生在 skill 被呼叫時。模型用 Read 直接開啟 `SKILL.md` 時，看到的是沒有替換的 `${...}`（推論：Read 讀的是磁碟上的檔案；沒有另外測）。
+
+## 5. `SessionStart` hook
+
+全部實測。`hooks/hooks.json` 有 4 個 handler，每個都把結果寫進專案資料夾的檔案，最後 `echo` 一個標記。
+
+| handler | 指令的重點 | 結果 |
+|---|---|---|
+| A | `xaprobe --version`（預設的 shell） | `/usr/bin/bash: line 1: xaprobe: command not found` |
+| B | `"${CLAUDE_PLUGIN_ROOT}/bin/xaprobe" --version` | 成功，印出 `xa 0.1.0` |
+| C | `echo "cwd=$(pwd) proj=$CLAUDE_PROJECT_DIR root=$CLAUDE_PLUGIN_ROOT"` | 三個值都有。`cwd` 是啟動 `claude` 的資料夾 |
+| P | `"shell": "powershell"`，`xaprobe --version` | PowerShell 回報找不到 `xaprobe` |
+
+- 這台機器有 Git Bash，預設的 shell 是 bash。
+- `${CLAUDE_PLUGIN_ROOT}` 在指令送進 shell 之前就被換成路徑。hook 的環境也有同名的環境變數。
+- 4 個 handler 的結束代碼都是 0（最後一個指令是 `echo`）。串流裡各有一筆 `hook_response` 事件，`stdout` 欄位是 handler 的標準輸出。
+
+### 5.1 輸出有沒有送到模型
+
+實測。兩個 handler 各印出一個隨機字串。字串放在環境變數裡，不在 prompt 裡。prompt 請模型列出 context 中含有 `xa-probe:` 的行。
+
+| handler 的輸出 | 模型看到的行 |
+|---|---|
+| 純文字：`xa-probe: plain token is <字串 A>` | `SessionStart:startup hook success: xa-probe: plain token is <字串 A>` |
+| JSON：`{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"xa-probe: json token is <字串 B>"}}` | `SessionStart hook additional context: xa-probe: json token is <字串 B>` |
+
+- 兩個字串都出現在模型的回覆裡。
+- 這次的 matcher 是 `startup|clear`，handler 有執行，`hook_name` 是 `SessionStart:startup`。
+- 前一次只有純文字的 handler，prompt 要求「以 `xa-probe:` 開頭的行」，模型回答沒有。原因是那一行的開頭是 `SessionStart:startup hook success:`。
+
+## 6. 凍結成執行檔
+
+全部實測。用 PyInstaller 把 xa 包成執行檔。
+
+| 形式 | 大小 | 建置時間 |
+|---|---|---|
+| 單檔（`--onefile`） | 8,639,413 bytes | 16 秒 |
+| 資料夾（`--onedir`） | 22 MB、56 個檔 | 5 秒 |
+
+- 凍結後 `guide` 與 `init --dry-run` 都正常，模板讀得到。
+- 只建了 Windows x64。PyInstaller 不能跨平台建置（它的文件），其他平台沒有測。
+
+## 7. 啟動時間
+
+全部實測。每個指令執行 10 次，取中位數。
+
+| 做法 | `--version` |
+|---|---|
+| Python 資料夾（`python -I -B <資料夾>`） | 94 ms |
+| `uv tool install` 的 `xa.exe` | 155 ms |
+| `uv run --no-project --python ">=3.11" python -I -B <資料夾>` | 155 ms |
+| PyInstaller 單檔 | 795 ms |
+| PyInstaller 資料夾 | 83 ms |
+
+`xa doctor --no-global`（對這個 repo，5 次的中位數）：Python 資料夾 382 ms；PyInstaller 單檔 947 ms。
+
+## 8. 輸出編碼
+
+全部實測，這台機器的 ANSI 編碼是 cp950。
+
+- 沒有設定 `PYTHONUTF8` 與 `PYTHONIOENCODING`。stdout 接到管線時，Python 用 cp950。加 `-I` 也一樣。加 `-X utf8` 才是 UTF-8。
+- xa 印出含 `中文專案` 的路徑時，位元組是 cp950，不是合法的 UTF-8。資料夾形式與 `uv tool install` 的 `xa.exe` 相同。
+
+各 tool 顯示的結果（`xa doctor` 的第一行，路徑含非 ASCII 的資料夾名稱）：
+
+| 資料夾名稱 | 有沒有 `-X utf8` | Bash tool | PowerShell tool |
+|---|---|---|---|
+| `中文專案` | 沒有 | 正確 | 亂碼 |
+| `中文專案` | 有 | 正確 | 正確 |
+| `한글-🙂` | 沒有 | `\ud55c\uae00-\U0001f642` | `\ud55c\uae00-\U0001f642` |
+| `한글-🙂` | 有 | 正確 | 正確 |
+
+- PowerShell tool 的 `[Console]::OutputEncoding` 是 utf-8。
+- cp950 寫不出的字元變成跳脫序列，是 xa 的 `_safe_streams()` 造成的（`errors="backslashreplace"`）。
+- `-X utf8` 不影響 xa 讀 git 的輸出：`kit/src/xa/gitignore.py` 的 3 個 `subprocess.run` 都用 bytes，沒有 `text=True`。
+- 在 `kit/src/xa` 搜尋沒有寫明 `encoding=` 的文字檔讀寫，沒有結果。
+
+## 9. 官方文件的說法（沒有實測的部分）
+
+- 來源：<https://code.claude.com/docs/en/plugins-reference>、<https://code.claude.com/docs/en/hooks>、<https://code.claude.com/docs/en/skills>、<https://code.claude.com/docs/en/plugin-marketplaces>。
+- 2026-12-30 由子 agent 讀取。下面是轉述，引句沒有逐字核對。
+
+| 說法 | 和實測的關係 |
+|---|---|
+| `bin/` 的檔案在 plugin 啟用時加入 Bash tool 的 PATH | 相符（§4）。PowerShell tool 與 hook 文件沒有寫，§4、§5 補上 |
+| `${CLAUDE_PLUGIN_ROOT}` 在 hook 指令、MCP 設定、skill 內文會被替換 | hook 指令與 skill 內文相符（§4、§5）。MCP 設定沒有測 |
+| plugin 更新後，`${CLAUDE_PLUGIN_ROOT}` 的路徑會變 | 沒有測 |
+| `plugin.json` 寫了 `version` 時，以它為準，marketplace 條目的版本不生效 | 沒有測 |
+| 文件沒有寫排除檔案的做法。安裝的人會拿到 repo 裡的所有檔案 | 沒有測 |
+| plugin 根目錄的 `.mcp.json` 是 plugin 提供給使用者的 MCP server | 沒有測 |
+| hook 的 `shell` 是 `bash` 或 `powershell`。預設是 bash；Windows 沒有 Git Bash 時是 PowerShell | `powershell` 的值有效（§5 的 P）。沒有 Git Bash 的情況沒有測 |
+| hook 的 exec 形式（`command` 加 `args`）不經過 shell。在 Windows，`command` 必須是真正的執行檔，`.cmd` 不行 | 沒有測 |
+| `SessionStart` 的 stdout 會加進 context | 相符（§5.1） |
+| `SessionStart` 的 matcher 可以是 `startup`、`resume`、`clear`、`compact`、`fork`（`01` §4.3） | `startup` 有實測（§5.1）。其他沒有 |
+| `disable-model-invocation: true` 的 skill，說明不進 context | 沒有測。用 `/名稱` 呼叫是可以的（§4） |
+| hook 失敗不會擋住 session，使用者會看到通知 | 沒有測 |
+
+## 10. 成品的端到端測試
+
+這一節在 plugin 完成後補上。
+
+## 11. 這個 repo 的版本與 tag
+
+全部實測（git 指令）。
+
+- `git tag` 沒有輸出：0 個 tag。
+- `kit/src/xa/__init__.py` 的 `__version__` 只在第一個 commit（`9c6fcf2`）設成 `0.1.0`，之後沒有改過。
+- 這台機器用 `uv tool install` 裝的 xa，內容和 commit `703351d` 的 `kit/src/xa` 完全相同（`diff -rq`）。兩邊的版本字串都是 `0.1.0`，所以版本字串分不出新舊。
+
+## 12. 未確認／待查
+
+1. 從 marketplace 安裝之後的行為：PATH 的順序、`${CLAUDE_PLUGIN_ROOT}` 的路徑形狀、更新後路徑改變。這次只用 `--plugin-dir`。
+2. macOS 與 Linux：包裝檔、hook、`bin/` 的執行權限。
+3. Windows 沒有 Git Bash 時的 hook。
+4. hook 的 exec 形式。
+5. Codex CLI、`agy`、Copilot CLI 安裝同一個 plugin（`05` §6.1 只有文件依據）。
+6. Claude Code 的桌面版與 IDE 擴充套件。
+7. 其他 ANSI 編碼的 Windows（例如 cp1252）。§8 只測了 cp950。

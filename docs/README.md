@@ -22,6 +22,7 @@
 | xa 可以用在哪些 repo，以及已知的問題 | [decisions/0011](decisions/0011-trust-boundary.md)、`kit/README.md` 的「限制」 |
 | 專案已經有 `CLAUDE.md` 等檔案時，從哪一個開始、不一致時怎麼辦 | [decisions/0012](decisions/0012-any-existing-file-as-start.md) |
 | `xa init` 之後，怎麼讓 agent 帶你填完 `AGENTS.md` | [decisions/0013](decisions/0013-guide-command-for-setup.md) |
+| 把 xa 包成 Claude Code plugin，以及 session 開始的提醒 | [decisions/0014](decisions/0014-claude-code-plugin.md) |
 | 實作：`xa` 小工具、專案模板、`handoff` 與 `resume` skill | `../kit/` |
 | Copilot CLI 的本機實測 | [research/16](research/16-copilot-cli-local.md) |
 | rulesync 的隔離試用 | [research/17](research/17-rulesync-trial.md) |
@@ -31,6 +32,7 @@
 | xa 在 Linux（WSL）的實測 | [research/21](research/21-linux-wsl-verification.md) |
 | 設定資料夾被環境變數搬動時的實測 | [research/22](research/22-config-dir-probes.md) |
 | Linux 上各工具實際讀哪些檔 | [research/23](research/23-linux-tool-probes.md) |
+| Claude Code plugin 的實測：`bin/`、hook、執行檔 | [research/25](research/25-claude-code-plugin.md) |
 
 本檔其他章節仍是研究的整理，維持中性寫法。
 
@@ -62,6 +64,7 @@
 | [research/22-config-dir-probes.md](research/22-config-dir-probes.md) | `CLAUDE_CONFIG_DIR`、`CODEX_HOME`、`COPILOT_HOME` 的隔離實測（Windows），以及不登入的觀察方法 | 完成 |
 | [research/23-linux-tool-probes.md](research/23-linux-tool-probes.md) | Claude Code、Codex、Copilot CLI 在 Linux（WSL）的讀檔實測：symlink、檔名大小寫、XDG、設定資料夾變數、Codex 信任表 | 完成 |
 | [research/24-orca.md](research/24-orca.md) | Orca：在一個 app 裡執行與協調多個 agent；用對話紀錄交接 | 完成；只有文件與原始碼依據 |
+| [research/25-claude-code-plugin.md](research/25-claude-code-plugin.md) | 把 xa 包成 Claude Code plugin 的實測（Windows）：不安裝就執行、`bin/`、`SessionStart` hook、執行檔、輸出編碼 | 完成；只測了 Windows 與 `--plugin-dir` |
 
 每份文件的規則：
 
@@ -330,7 +333,14 @@ MCP 的 client 設定檔沒有標準。提案 SEP-2633 在 2026-11-27 關閉，�
 | subagent 定義 | `.claude/agents/*.md` | `.codex/agents/*.toml` | `.agents/agents/*.md` | `.github/agents/*.agent.md`；也讀 `.claude/agents/` |
 | plugin manifest | `.claude-plugin/plugin.json` | Agent Plugins 的 `plugin.json`；也讀 `.claude-plugin/` | `plugin.json` 或 `.antigravity-plugin/`；可匯入 Claude plugin | Agent Plugins 的 `plugin.json`；也讀 `.claude-plugin/` |
 
-Hooks 與 subagent 定義沒有標準。Agent Plugins 1.0.0 明文排除這兩項。這一節沒有任何實測。
+Hooks 與 subagent 定義沒有標準。Agent Plugins 1.0.0 明文排除這兩項。
+
+這一節的實測只有 Claude Code 的兩項（`25`，Windows）：
+
+- plugin 的 `bin/` 在 Bash tool 與 PowerShell tool 的 PATH 上，在 hook 的指令裡不在。
+- `SessionStart` hook 的工作目錄是啟動 Claude Code 的資料夾，stdout 會送到模型。
+
+其他都沒有實測。
 
 ## 共用程度總表
 
@@ -667,7 +677,9 @@ Hooks 與 subagent 定義沒有標準。Agent Plugins 1.0.0 明文排除這兩�
 ### 範圍較小的問題
 
 1. MCP 設定的同步：add-mcp 或 rulesync。
-2. plugin 當分發管道：Codex、Copilot CLI、`agy` 都能讀或匯入 `.claude-plugin/` 格式。`05` §6.1 有一個同時提供 Claude 格式與 Agent Plugins 格式的實例。4 個工具的安裝都沒有實測。
+2. plugin 當分發管道：Codex、Copilot CLI、`agy` 都能讀或匯入 `.claude-plugin/` 格式。`05` §6.1 有一個同時提供 Claude 格式與 Agent Plugins 格式的實例。
+   - Claude Code 的部分已經決定（`decisions/0014`），並用 `--plugin-dir` 實測（`25`）。從 marketplace 安裝沒有實測。
+   - 其他 3 個工具的安裝都沒有實測。
 3. hooks 與 subagent 定義的同步：沒有標準。
 4. 要不要安裝 Copilot CLI 來做實測。目前關於它的結論全部來自文件。
 
@@ -690,11 +702,12 @@ Hooks 與 subagent 定義沒有標準。Agent Plugins 1.0.0 明文排除這兩�
 | 這台機器能否建立 symlink 與 junction | 檔案 symlink 不行；junction 可以 | §6.1 |
 | `codebus mcp` 的 4 個工具 | 指定一個 vault 時正常；沒有登記 vault 時回傳 0 筆 | `12` §5.2 |
 | Claude Code 的 Grep 能不能搜到 `.codebus/wiki/` | 從 repo 根目錄搜不到 | `12` |
+| Claude Code plugin 的 `bin/` 能不能直接用指令名呼叫 | Bash tool 與 PowerShell tool 可以；hook 的指令不行，要寫完整路徑 | `25` §4、§5 |
 
 ### 只有文件依據，沒有實測
 
 1. GitHub Copilot CLI 的模型回答與 skill 執行。載入行為已在 `16` 實測。
-2. 記憶、hooks、subagent、plugin。MCP 只實測了專案層（`16`、`18` §7），使用者層沒有。
+2. 記憶、hooks、subagent、plugin。例外是 Claude Code 的 plugin `bin/` 與 `SessionStart` hook（`25`）。MCP 只實測了專案層（`16`、`18` §7），使用者層沒有。
 3. 全域目錄的 junction：只實測了 Claude Code 的單一 skill junction（`19`）。
 4. `agy` 與 Copilot CLI 的全域指令檔引用；任何工具的跨目錄引用。
 5. symlink 形式的指令檔與 skill。
