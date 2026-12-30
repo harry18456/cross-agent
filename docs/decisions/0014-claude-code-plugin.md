@@ -203,7 +203,7 @@ xa: The skills at the repo root are in .agents/skills, but .claude/skills does n
 - 同一台機器可能有兩份 xa：`uv tool install` 的那一份，以及 plugin 裡的複本。版本可能不同。在 Bash tool 與 PowerShell tool，只寫 `xa` 時先被找到的是 `uv tool install` 的那一份（`25` §4）。plugin 的 skill 用完整路徑執行複本。
 - hook 的指令是 sh 的寫法。文件說 Windows 沒有 Git Bash 時 hook 改用 PowerShell；這個指令在 PowerShell 會失敗。沒有實測。Go 版是真正的執行檔，可以改用不經過 shell 的形式。
 - plugin 的 `bin/` 只有 Claude Code 支援（`25` §4 的 validate 訊息）。
-- 安裝 plugin 的人會拿到 `cc-xa` 裡的所有檔案，包含腳本與測試（只有文件依據）。
+- 安裝 plugin 的人會拿到 `cc-xa` 裡的所有檔案，包含腳本與測試（`25` §10.3，實測）。
 - 每個 session 開始時多執行一次 xa。
 - `xa.cmd` 在目前的資料夾裡找 Python，沒有 `bin/xa` 的那一層保護。hook 不用它。它只在使用者呼叫 skill、而且沒有 Bash tool 時執行。
 - 使用 asdf、mise 或 pyenv 的人，如果只在專案裡設定了 Python 3.11 以上，`bin/xa` 找不到它。要在專案以外也有一個可用的版本，或安裝 uv。
@@ -213,7 +213,7 @@ xa: The skills at the repo root are in .agents/skills, but .claude/skills does n
 - 沒做過 `xa init` 的專案，`.gitignore` 沒有 `.claude/skills` 那一行。照檢查二的句子執行 `xa link` 之後，`git add -A` 可能把連結裡的 skill 當成複本提交。句子因此要模型接著執行 `xa doctor`，它會回報這件事。
 - 檢查二的第 4 個條件不知道 `CLAUDE_CONFIG_DIR`。專案的 `.claude` 就是 Claude Code 的設定資料夾時，xa 會建議 `xa link`，而 `xa link` 會拒絕並說明原因。
 - 檢查一的句子會在每個新的 session 出現，直到交接檔被設成 `done`。
-- 沒有實測：從 marketplace 安裝、macOS、在 Linux 的 Claude Code 載入 plugin、其他三個工具（`25` §12）。
+- 沒有實測：從 GitHub 安裝、macOS、在 Linux 的 Claude Code 載入 plugin、其他三個工具（`25` §12）。
 
 ## 驗證
 
@@ -227,6 +227,7 @@ xa: The skills at the repo root are in .agents/skills, but .claude/skills does n
 | `cc-xa` 包裝檔的測試 | Windows：76 個通過，2 個略過。WSL：40 個通過，38 個略過（多數只適用 `xa.cmd`） |
 | 真的用 `uv` 安裝 Python | 兩個包裝檔都成功；從 hook 執行時沒有安裝 |
 | 成品的端到端測試 | 7 個專案與 8 個 skill 情境都符合這份規格（`25` §10） |
+| 從本機的 marketplace 安裝 | 成功；3 個專案的提醒都正確，4 個 skill 都有載入（`25` §10.3） |
 | 審查 | 安全與程式品質各 2 輪 |
 
 審查改變的事：

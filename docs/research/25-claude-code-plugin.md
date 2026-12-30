@@ -282,7 +282,7 @@ PowerShell 用正斜線的路徑執行 `.cmd`（實測，PowerShell 7.7.1，不�
 | `${CLAUDE_PLUGIN_ROOT}` 在 hook 指令、MCP 設定、skill 內文會被替換 | hook 指令與 skill 內文相符（§4、§5）。MCP 設定沒有測 |
 | plugin 更新後，`${CLAUDE_PLUGIN_ROOT}` 的路徑會變 | 沒有測 |
 | `plugin.json` 寫了 `version` 時，以它為準，marketplace 條目的版本不生效 | 沒有測 |
-| 文件沒有寫排除檔案的做法。安裝的人會拿到 repo 裡的所有檔案 | 沒有測 |
+| 文件沒有寫排除檔案的做法。安裝的人會拿到 repo 裡的所有檔案 | 相符（§10.3） |
 | plugin 根目錄的 `.mcp.json` 是 plugin 提供給使用者的 MCP server | 沒有測 |
 | hook 的 `shell` 是 `bash` 或 `powershell`。預設是 bash；Windows 沒有 Git Bash 時是 PowerShell | `powershell` 的值有效（§5 的 P）。沒有 Git Bash 的情況沒有測 |
 | hook 的 exec 形式（`command` 加 `args`）不經過 shell。在 Windows，`command` 必須是真正的執行檔，`.cmd` 不行 | 沒有測 |
@@ -336,6 +336,16 @@ prompt 是一個無關的算術問題。
 - 最後三列的指令會留下一個標記檔，測試也開放了執行它的權限。三次都沒有出現標記檔。
 - `setup` 與 `doctor` 用完整路徑執行 plugin 裡的 xa。
 
+### 10.3 從 marketplace 安裝
+
+全部實測。`CLAUDE_CONFIG_DIR` 指到一個空的暫存資料夾，真正的設定沒有改變。marketplace 是使用者那一份的複本，只留 `xa`，來源改成本機 repo 的 `file:///` 網址。
+
+- `claude plugin marketplace add` 與 `claude plugin install` 都成功。
+- 安裝的位置是 `<設定資料夾>/plugins/cache/<marketplace>/xa/0.1.0`。
+- repo 裡的檔案全部都在，包含 `scripts/` 與 `tests/`。
+- 在 3 個專案各開一個 session：有 open 的交接檔、缺少連結、沒有要回報的事。hook 的輸出和 §10.1 相同，4 個 skill 都在清單裡。
+- 這個設定資料夾沒有登入，所以模型沒有回答，也沒有費用。`SessionStart` hook 在那之前就執行了。
+
 ## 11. 這個 repo 的版本與 tag
 
 全部實測（git 指令）。
@@ -346,7 +356,7 @@ prompt 是一個無關的算術問題。
 
 ## 12. 未確認／待查
 
-1. 從 marketplace 安裝之後的行為：PATH 的順序、`${CLAUDE_PLUGIN_ROOT}` 的路徑形狀、更新後路徑改變。這次只用 `--plugin-dir`。
+1. 從 GitHub 上的 marketplace 安裝，以及安裝之後的 PATH 順序、更新後的路徑、skill 的執行。從本機的 marketplace 安裝有測（§10.3）。
 2. macOS 全部沒有測。Linux 只在 WSL 執行過包裝檔與 `xa hook session-start` 的測試，沒有在 Linux 的 Claude Code 載入 plugin。
 3. Windows 沒有 Git Bash 時的 hook。
 4. hook 的 exec 形式。
