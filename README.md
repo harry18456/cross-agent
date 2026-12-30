@@ -30,6 +30,8 @@ The global layer is optional and holds only personal preferences. You write your
 
 `xa` is the small command-line tool in this repo. It sets up the structure above, checks it for drift, and syncs personal rules and skills.
 
+Claude Code users can get `xa` as a plugin: the repo `cc-xa`, under the same GitHub account as this one, bundles a copy of the tool, four skills, and one line at session start when a handoff is open (decision [0014](docs/decisions/0014-claude-code-plugin.md)).
+
 ## License
 
 MIT. The full text is in [LICENSE](LICENSE).

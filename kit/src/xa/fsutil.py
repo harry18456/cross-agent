@@ -594,6 +594,11 @@ def is_within(path: StrPath, root: StrPath, resolve: bool = False) -> bool:
         return False
 
 
+def all_ancestors(path: Path) -> list[Path]:
+    """path itself, then every parent up to the filesystem root."""
+    return [path, *path.parents]
+
+
 def _posix(path: StrPath) -> str:
     return Path(os.path.abspath(path)).as_posix()
 

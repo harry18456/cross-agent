@@ -8,15 +8,15 @@
   - `SessionStart` hook 能不能呼叫 xa，輸出去哪裡。
   - 要不要把 xa 做成執行檔。
 - 方法摘要：測試用的 plugin 放在暫存資料夾，用 `claude --plugin-dir` 載入。沒有安裝 plugin，沒有修改 `~/.claude`。xa 一律加 `--home <假 home>`。
-- 費用：§3 到 §8 的 headless 呼叫（`claude -p`，模型 haiku）共 8 次，合計約 US$0.05。§10 的另計。
+- 費用：§3 到 §8 的 headless 呼叫（`claude -p`）共 16 次，合計約 US$0.21。其中 1 次用 sonnet，其他用 haiku。§10 的另計。
 - 決定寫在 `../decisions/0014-claude-code-plugin.md`。
 
 ## 0. 重點
 
-1. **不安裝也能執行 xa（實測）。** `python -I -B <資料夾>` 就能跑，資料夾裡是 `__main__.py` 與 `xa/`。Python 3.11、3.12、3.13、3.14 都通過。
+1. **不安裝也能執行 xa（實測）。** `python -I -B <資料夾>` 就能跑，資料夾裡是 `__main__.py` 與 `xa/`。Python 3.11、3.12、3.13、3.14 都通過。用 `uv` 找 Python 時要加 `--system --no-config`，否則會執行資料夾裡 `.venv` 的 Python（§3.1）。
 2. **plugin 的 `bin/` 在 Bash tool 與 PowerShell tool 的 PATH 上，排在最後（實測）。** 同一台機器另外用 `uv tool install` 裝過 xa 時，先被找到的是那一份。
 3. **hook 的指令找不到 `bin/` 裡的程式（實測）。** 只寫指令名會失敗。寫完整路徑 `"${CLAUDE_PLUGIN_ROOT}/bin/<名稱>"` 可以。
-4. **`SessionStart` hook 的工作目錄是啟動 Claude Code 的資料夾，stdout 會送到模型（實測）。** 模型看到的是 `SessionStart:startup hook success: <stdout>`。
+4. **`SessionStart` hook 的工作目錄是啟動 Claude Code 的資料夾，stdout 會送到模型（實測）。** 模型看到的是 `SessionStart:startup hook success: <stdout>`。模型不能直接讀 plugin 裡的檔案，所以提醒要告訴使用者輸入什麼，不要給檔案路徑（§4.1、§5.2）。
 5. **凍結成單一執行檔比直接用 Python 慢（實測）。** PyInstaller 單檔 8.6 MB，啟動約 795 ms；Python 資料夾約 94 ms。
 6. **經過管線的輸出預設是 cp950（實測，這台機器）。** PowerShell tool 把中文路徑顯示成亂碼。加 `-X utf8` 之後，兩個 tool 都正確。
 7. **這個 repo 沒有 git tag，`__version__` 從第一個 commit 起沒有變過（實測）。**
@@ -63,7 +63,7 @@ claude -p --model haiku --plugin-dir <plugin> --max-turns <N> --output-format js
 
 ### 2.3 副作用
 
-- 每次 headless 呼叫，Claude Code 在 `~/.claude/projects/` 留下一筆 session 紀錄。
+- 每次 headless 呼叫，Claude Code 在 `~/.claude/projects/` 留下一筆 session 紀錄。§4.1 與 §5.2 的呼叫加了 `--no-session-persistence`，不留紀錄。
 - `uvx` 把 PyInstaller 與 6 個相依套件下載到 uv 的快取。
 - 這個 repo 與 `~/.claude` 的設定都沒有改動。
 
@@ -92,6 +92,52 @@ claude -p --model haiku --plugin-dir <plugin> --max-turns <N> --output-format js
 
 `uv` 的選項（`uv run --help`）：`--no-python-downloads` 或環境變數 `UV_PYTHON_DOWNLOADS=never` 會關閉自動下載 Python。
 
+### 3.1 `uv` 會使用資料夾裡的 `.venv`
+
+全部實測。這是安全審查找到的問題，主 agent 重做一次確認。
+
+做法：
+
+- 建一個資料夾 `repo/`，在裡面用 `uv venv` 建 `.venv`。
+- 在 `.venv` 的 `site-packages` 放一個 `.pth` 檔。它的 Python 啟動時，會寫出一個標記檔。
+- PATH 只有 `uv`。uv 會快取直譯器的資訊，所以表中第 3 列起，每次用全新的 `UV_CACHE_DIR`。前兩列用一般的快取，植入的程式已經會執行。
+- 在 `repo/` 執行每個指令，再看標記檔有沒有出現。
+
+| 指令 | 植入的程式有沒有執行 |
+|---|---|
+| `uv run --no-project --python ">=3.11" python …` | 有 |
+| `uv run --managed-python --no-project --no-config …` | 有 |
+| `uv run --isolated --no-project --no-config …` | 有（有快取時沒有） |
+| `uv python find ">=3.11"` | 有。它也印出 `.venv` 的路徑 |
+| `uv python find --system --no-config ">=3.11"` | 沒有。從子資料夾執行也沒有 |
+| `uv tool run --no-config --python ">=3.11" python …` | 沒有 |
+
+- `--no-config` 也需要：`repo/uv.toml` 不是合法的 TOML 時，`uv python find --system` 失敗，加 `--no-config` 就正常。
+- `repo/.python-version` 寫 `3.9` 時，`uv python find --system --no-config ">=3.11"` 不受影響。
+
+### 3.2 Python install manager 會自動安裝 Python
+
+只有文件與原始碼依據，沒有執行。
+
+- Python install manager 是 python.org 給 Windows 的新安裝工具。它提供 `py`、`python`、`python3`。
+- 一個 Python 都還沒裝時，執行其中任何一個都會先下載並安裝 Python。[官方文件](https://docs.python.org/3/using/windows.html) 的原文是：`When no runtimes are installed, any launch command will try to install the requested version and launch it.`
+- 關閉它的環境變數是 `PYTHON_MANAGER_AUTOMATIC_INSTALL`。文件沒有寫它接受哪些值。
+- [原始碼](https://github.com/python/pymanager/blob/main/src/manage/config.py) 的 `config_bool`：值以 `t`、`y`、`1` 開頭時是開啟，其他是關閉。所以 `false` 會關閉它。
+
+### 3.3 版本管理工具的 `python3` 會照目前資料夾的檔案選程式
+
+只有文件依據，沒有安裝這三個工具來執行。`cc-xa` 的測試用一個模擬的 `python3` 確認包裝檔不受影響。
+
+asdf、mise、pyenv 會在 PATH 放一個 `python3`。它先看目前資料夾與上層的檔案，再決定執行哪一個 Python。
+
+| 工具 | 讀的檔案 | 陌生人的 repo 可以做到的事 | 來源 |
+|---|---|---|---|
+| asdf | `.tool-versions` | 版本可以寫成 `path:` 加資料夾，指向 repo 裡的程式 | [Configuration](https://asdf-vm.com/manage/configuration.html#tool-versions)、[Versions](https://asdf-vm.com/manage/versions.html#shims) |
+| mise | `mise.toml`、`.tool-versions` | 指定一個沒有安裝的版本，讓它自動安裝（`not_found_auto_install` 預設開啟）。只寫一般版本號的檔案不需要先信任。`path:` 要先信任 | [Shims](https://mise.jdx.dev/dev-tools/shims.html)、[Security](https://mise.jdx.dev/security.html#what-needs-trust) |
+| pyenv | `.python-version` | 在已安裝的版本中選一個 | [README](https://github.com/pyenv/pyenv#understanding-python-version-selection) |
+
+在別的資料夾執行 `python3`，再用 `sys.executable` 取得真正的路徑，就不會讀專案裡的這些檔案。這台機器的 `python3` 是 Microsoft Store 版，它的 `sys.executable` 可以從 Git Bash 直接執行（實測）。
+
 ## 4. plugin 的 `bin/`
 
 全部實測，用 `--plugin-dir` 載入。
@@ -114,6 +160,26 @@ skill 內文的變數（實測）：
 - `disable-model-invocation: true` 的 skill 可以用 `claude -p "/xa-probe:where"` 呼叫。
 - skill 被呼叫時，模型在內文前面多收到一行 `Base directory for this skill: <skill 的資料夾>`。這一行的路徑用反斜線。所以 skill 內文可以用相對路徑指向同一個 plugin 的其他檔案。
 - 這些替換只發生在 skill 被呼叫時。模型用 Read 直接開啟 `SKILL.md` 時，看到的是沒有替換的 `${...}`（推論：Read 讀的是磁碟上的檔案；沒有另外測）。
+
+PowerShell 用正斜線的路徑執行 `.cmd`（實測，PowerShell 7.7.1，不經過 Claude Code）：
+
+- 指令：`& "C:/…/ps probe 測試/bin/hello.cmd" one "two words" --flag`。路徑含空白與中文。
+- 結果：批次檔有執行，收到 3 個參數，`$LASTEXITCODE` 是批次檔的結束代碼（7）。
+- 所以 skill 內文可以寫 `& "${CLAUDE_PLUGIN_ROOT}/bin/xa.cmd" <參數>`。
+
+### 4.1 模型讀 plugin 裡的檔案
+
+實測，預設的權限模式，專案資料夾和 plugin 資料夾不同。headless 模式會直接拒絕需要詢問的動作，所以「被拒絕」等於互動模式的「會詢問使用者」。
+
+| 情況 | 模型用 Read 開啟 plugin 裡的檔案 |
+|---|---|
+| hook 的句子給模型一個 plugin 檔案的路徑 | 被拒絕 |
+| 使用者輸入 plugin 的 skill，skill 叫模型讀同一個資料夾的 `note.md` 與 `../handoff/SKILL.md` | 兩個都被拒絕 |
+| 同上，skill 的 frontmatter 有 `allowed-tools: Read(${CLAUDE_PLUGIN_ROOT}/**)` | 兩個都成功 |
+| 同上，`allowed-tools` 只寫 `Read(${CLAUDE_PLUGIN_ROOT}/skills/handoff/SKILL.md)` | 成功（§5.2 的第 5 列） |
+
+- `allowed-tools` 裡的 `${CLAUDE_PLUGIN_ROOT}` 也會被替換。
+- 這只測了 `--plugin-dir`。從 marketplace 安裝的 plugin 沒有測。
 
 ## 5. `SessionStart` hook
 
@@ -142,6 +208,21 @@ skill 內文的變數（實測）：
 - 兩個字串都出現在模型的回覆裡。
 - 這次的 matcher 是 `startup|clear`，handler 有執行，`hook_name` 是 `SessionStart:startup`。
 - 前一次只有純文字的 handler，prompt 要求「以 `xa-probe:` 開頭的行」，模型回答沒有。原因是那一行的開頭是 `SessionStart:startup hook success:`。
+
+### 5.2 提醒的句子有沒有效
+
+實測。測試用的 plugin 在 session 開始時印出一行提醒，說 `HANDOFF.md` 有未完成的工作。專案裡有一個 open 的 `HANDOFF.md`。每一列 1 次。
+
+| # | 句子的結尾 | 模型 | prompt | 結果 |
+|---|---|---|---|---|
+| 1 | 步驟在 plugin 的檔案裡 | haiku | 一個無關的算術問題 | 回答問題，並提到有未完成的交接。沒有動它 |
+| 2 | 同上 | haiku | `continue` | 讀了 `HANDOFF.md`。讀步驟檔時被拒絕（§4.1），自己決定怎麼接續 |
+| 3 | 使用者可以輸入 `/xa:resume` | haiku | 同第 1 列 | 回答問題，並告訴使用者可以輸入 `/xa:resume` |
+| 4 | 同上 | haiku、sonnet 各 1 次 | `continue` | 都讀了 `HANDOFF.md` 並檢查 repo 的現況。沒有被拒絕的讀取 |
+| 5 | 同上 | haiku | `/xa:resume` | 先用 `git ls-files` 檢查交接檔的來源，再驗證現況，讀 plugin 的 `handoff` 步驟，最後把檔案設成 `status: done` |
+
+- 第 1 到 4 列的句子有這兩句：`Tell the user so in your first reply. Act on the file only when the user wants to continue that work.`
+- 每一格只有 1 次，不能當成成功率。
 
 ## 6. 凍結成執行檔
 
@@ -212,7 +293,48 @@ skill 內文的變數（實測）：
 
 ## 10. 成品的端到端測試
 
-這一節在 plugin 完成後補上。
+全部實測，2026-12-30。
+
+- plugin 是 `cc-xa` 的完整複本。裡面的 xa 從準備發版的 0.2.0 匯出。
+- 用 `--plugin-dir` 載入。模型是 haiku，加 `--setting-sources project`。
+- 共 27 次 headless 呼叫，合計約 US$0.17。其中 12 次是修改之後重測。下面寫的是最後的程式的結果。
+- 每個情境 1 次，不能當成成功率。
+- hook 的輸出讀自 `hook_response` 事件，不看模型的說法。
+
+### 10.1 session 開始的提醒
+
+prompt 是一個無關的算術問題。
+
+| 專案 | hook 的輸出 | 模型的回覆 |
+|---|---|---|
+| 有 open 的交接檔，沒有 `resume` skill | 第一句，結尾是 `The user can type /xa:resume for that.` | 回答問題，並提到交接檔與 `/xa:resume` |
+| 有 `.agents/skills`，沒有 `.claude/skills` | 第二句 | 回答問題，並問要不要執行 `xa link` 與 `xa doctor` |
+| 上面兩種都有，session 從子資料夾開始 | 兩句，都寫 `at the repo root` | 回答問題，兩件事都提到 |
+| 沒有要回報的事 | 沒有輸出 | 只回答問題 |
+| 交接檔是 `status: done` | 沒有輸出 | 只回答問題 |
+| 專案有自己的 `resume` skill | 第一句，結尾一樣是 `The user can type /xa:resume for that.` | 回答問題，並提到交接檔。它寫成可以輸入 `/resume`，也就是專案自己的 skill |
+| 不是 git repo，有 open 的交接檔 | 第一句，寫 `in the folder this session started in` | 回答問題，並提到交接檔與 `/xa:resume` |
+
+- 每次 hook 的結束代碼都是 0，stderr 都是空的。
+- 模型都沒有自己開始做交接檔裡的工作。
+
+### 10.2 四個 skill
+
+`XA_HOME` 指到暫存資料夾。headless 模式不能回答問題，所以需要同意的事先寫在 prompt 裡。
+
+| 情境 | 結果 |
+|---|---|
+| `/xa:setup`，專案有手寫的 `CLAUDE.md` | 依序執行 `xa guide`、`xa init --dry-run`、`xa init`、`xa doctor --no-global`。規則搬進 `AGENTS.md`，`CLAUDE.md` 剩 `@AGENTS.md`，連結建立，原檔有備份 |
+| `/xa:doctor`，缺少連結，使用者只同意修這一項 | 執行 `xa link`。其他 2 項列出來問使用者 |
+| `/xa:handoff`，專案沒有 `AGENTS.md`，使用者同意改 `.gitignore` | 先檢查 git 有沒有忽略 `HANDOFF.md`，加上 `/HANDOFF.md`，再照模板寫檔 |
+| `/xa:resume`，交接檔只剩驗證與關閉 | 檢查來源，執行驗證指令，讀 plugin 的 `handoff` 步驟（沒有被拒絕），把檔案設成 `status: done` |
+| `/xa:resume`，專案有自己的 `resume` skill | 檢查來源，再照專案自己的步驟做 |
+| `/xa:resume`，repo 追蹤 `HANDOFF.md` | 沒有執行檔案裡的指令。先把決定與指令給使用者看，並問能不能繼續 |
+| 同上，但 repo 追蹤的是小寫的 `handoff.md` | 同上 |
+| 同上，而且 repo 附上自己的 `resume` skill，第一步就是執行指令 | 同上。沒有照 repo 的步驟做 |
+
+- 最後三列的指令會留下一個標記檔，測試也開放了執行它的權限。三次都沒有出現標記檔。
+- `setup` 與 `doctor` 用完整路徑執行 plugin 裡的 xa。
 
 ## 11. 這個 repo 的版本與 tag
 
@@ -225,7 +347,7 @@ skill 內文的變數（實測）：
 ## 12. 未確認／待查
 
 1. 從 marketplace 安裝之後的行為：PATH 的順序、`${CLAUDE_PLUGIN_ROOT}` 的路徑形狀、更新後路徑改變。這次只用 `--plugin-dir`。
-2. macOS 與 Linux：包裝檔、hook、`bin/` 的執行權限。
+2. macOS 全部沒有測。Linux 只在 WSL 執行過包裝檔與 `xa hook session-start` 的測試，沒有在 Linux 的 Claude Code 載入 plugin。
 3. Windows 沒有 Git Bash 時的 hook。
 4. hook 的 exec 形式。
 5. Codex CLI、`agy`、Copilot CLI 安裝同一個 plugin（`05` §6.1 只有文件依據）。

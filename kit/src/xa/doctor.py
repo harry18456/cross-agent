@@ -11,6 +11,7 @@ from xa.fsutil import (
     REMOVE_LINK_COMMAND,
     UnsafePathError,
     XaError,
+    all_ancestors,
     decode_for_display,
     entry_state,
     find_leftovers,
@@ -29,6 +30,7 @@ from xa.homes import UserDirs
 from xa.markdown import (
     SPEC_FIELDS,
     find_references,
+    handoff_is_open,
     import_path,
     inline_references,
     network_reference,
@@ -59,12 +61,7 @@ SKILLS_FIX_AT_HOME = (
 )
 
 
-def _all_ancestors(path: Path) -> list[Path]:
-    """path itself, then every parent up to the filesystem root."""
-    return [path, *path.parents]
-
-
-ancestors = _all_ancestors  # tests bound this walk to their temp folder
+ancestors = all_ancestors  # tests bound this walk to their temp folder
 
 
 def _show(path: Path, project: Path, home: Path) -> str:
@@ -514,8 +511,7 @@ def _check_handoff(project: Path) -> list[Finding]:
     path = project / "HANDOFF.md"
     if not path.is_file():
         return []
-    fm = parse_frontmatter(decode_for_display(path.read_bytes()))
-    if fm is None or (fm.fields.get("status") or "").strip().lower() != "open":
+    if not handoff_is_open(decode_for_display(path.read_bytes())):
         return []
     return [
         Finding(
