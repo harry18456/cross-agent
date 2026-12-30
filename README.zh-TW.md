@@ -28,6 +28,8 @@
 
 `xa` 是這個 repo 裡的小工具。它建立上面的結構、檢查漂移、同步個人規則與 skills。
 
+Claude Code 的使用者可以用 plugin 取得 `xa`：`cc-xa` 這個 repo（和這個 repo 同一個 GitHub 帳號）內含一份工具、四個 skill，以及有 open 的交接檔時在 session 開始印出的一行提醒（`0014`）。
+
 ## 授權
 
 MIT。全文在 [LICENSE](LICENSE)。

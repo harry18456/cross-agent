@@ -85,6 +85,12 @@ def parse_frontmatter(text: str) -> Frontmatter | None:
     return result
 
 
+def handoff_is_open(text: str) -> bool:
+    """True when the frontmatter of a handoff file says status: open (xa doctor and xa hook ask this)."""
+    fm = parse_frontmatter(text)
+    return fm is not None and (fm.fields.get("status") or "").strip().lower() == "open"
+
+
 def _value(rest: str, cont: list[str]) -> str | None:
     block = _BLOCK_INDICATOR.match(rest)
     if block:

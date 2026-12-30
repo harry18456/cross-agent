@@ -83,6 +83,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--prune", action="store_true", help="delete servers in .agents/mcp_config.json that .mcp.json does not have"
     )
     p.add_argument("--show-secrets", action="store_true", help="show env and headers values in diffs")
+
+    p = commands.add_parser("hook", parents=[home_opt], help="commands for a tool's hooks to run")
+    actions = p.add_subparsers(dest="hook_command", metavar="ACTION")
+    actions.required = True
+    s = actions.add_parser(
+        "session-start", parents=[home_opt], help="print a line for an open handoff and for skills not linked yet"
+    )
+    s.add_argument("path", nargs="?", default=".", metavar="PATH")
+    s.add_argument("--agent", choices=("claude",), help="also check that this tool can see the project skills")
+    s.add_argument("--resume-skill", metavar="NAME", help="skill the user can type to continue an open handoff")
     return parser
 
 
@@ -167,6 +177,10 @@ def main(argv: list[str] | None = None) -> int:
     except SystemExit as exc:  # --help, --version and usage errors
         return exc.code if isinstance(exc.code, int) else 0
     try:
+        if args.command == "hook":  # before anything reads the home folder or user settings, which can fail
+            from xa.hook import run_session_start
+
+            return run_session_start(args.path, agent=args.agent, resume_skill=args.resume_skill)
         home = resolve_home(args.home)
         return _dispatch(args, user_dirs(home, home_is_explicit(args.home)))
     except XaError as exc:

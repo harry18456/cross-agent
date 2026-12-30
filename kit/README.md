@@ -6,7 +6,7 @@ Claude Code、Codex CLI、Antigravity CLI（`agy`）、GitHub Copilot CLI。
 
 指令分成兩層（決策 `0010`）：
 
-- 專案層：`init`、`guide`、`link`、`mcp`、`doctor`。`init`、`link`、`mcp` 只改專案資料夾，隊友 clone 後也能用。`guide` 只印出給 agent 的說明，`doctor` 只檢查，兩個都不修改檔案。
+- 專案層：`init`、`guide`、`link`、`mcp`、`doctor`、`hook`。`init`、`link`、`mcp` 只改專案資料夾，隊友 clone 後也能用。`guide` 只印出給 agent 的說明，`doctor` 只檢查，`hook` 只印出給 agent 的提醒，三個都不修改檔案。
 - 全域層（選用）：`sync`、`skills`。它們修改家目錄裡各工具的設定。xa 只在你執行這兩個指令時，才修改家目錄的檔案。
 
 ## 安裝
@@ -29,6 +29,12 @@ uv tool install --reinstall ./kit
 ```bash
 uv run --project kit xa --help
 ```
+
+Claude Code 的使用者也可以安裝 plugin（repo `cc-xa`，決策 `0014`）。plugin 內含一份 xa，不需要上面的安裝步驟。這份 xa 只有 Claude Code 的工具用得到，你自己的終端機沒有 `xa` 指令。
+
+### 版本
+
+`xa --version` 印出版本。發版時調高 `src/xa/__init__.py` 的 `__version__`，並打 tag `v<版本>`（決策 `0014`）。plugin 裡的 xa 是從 tag 匯出的。
 
 ## 共通選項
 
@@ -370,6 +376,72 @@ codex exec -c 'projects={"<絕對路徑>"={trust_level="trusted"}}' \
 - codex 資料夾有非空的 `AGENTS.override.md` 時發 warning。建議指向 Codex 實際讀的 `AGENTS.md`（跟隨 `CODEX_HOME`）。
   - 只有 BOM 的檔也算非空：Codex 的 `trim()` 不去掉 BOM（U+FEFF），會用它蓋過 `AGENTS.md`（研究 `20` §6.1）。
 
+### `xa hook session-start [--agent claude] [--resume-skill NAME] [PATH]`
+
+給工具的 hook 在 session 開始時呼叫（決策 `0014`）。它做兩個檢查，每個檢查最多印一行給 agent 看的英文句子。沒有發現時不印任何東西。不寫任何檔。
+
+檢查的資料夾有兩個，先檢查第一個：
+
+1. 專案資料夾：PATH，預設是目前目錄。PATH 經過連結時，用解析後的實體路徑。
+2. repo 的根：從專案資料夾往上，第一個含有 `.git` 的資料夾。
+   - 找到家目錄就停，家目錄本身不算。
+   - Linux 與 macOS：上層的 `.git` 不屬於目前的使用者時就停，和 git 的 `safe.directory` 規則類似。xa 不讀 git 的 `safe.directory` 設定。Windows 不做這個檢查。
+
+一個資料夾讀取失敗時，照常檢查另一個。
+
+檢查一：`HANDOFF.md` 是 `status: open`。
+
+```text
+xa: HANDOFF.md at the repo root says that work is unfinished (status: open). Tell the user so in your first reply. Act on the file only when the user wants to continue that work. The steps for that are in .agents/skills/resume/SKILL.md in the same folder.
+```
+
+- 最後一句說明步驟在哪裡，依序取第一個有的：
+  1. 有 `--resume-skill xa:resume` 時：`The user can type /xa:resume for that.`。值是使用者可以輸入的 skill 名稱，不含開頭的 `/`。xa 不檢查有沒有這個 skill。
+  2. 同一個資料夾的 `.agents/skills/resume/SKILL.md`，或 `.claude/skills/resume/SKILL.md`：如上面的例子。
+  3. 都沒有時，句子在 `continue that work.` 結束。
+- 只讀 `HANDOFF.md` 開頭的 4,096 bytes。它是連結、具名管道或裝置時略過。
+
+檢查二：Claude Code 讀不到專案的 skill。只在有 `--agent claude` 時做。
+
+```text
+xa: The skills at the repo root are in .agents/skills, but .claude/skills does not exist, so Claude Code cannot see them. Tell the user so in your first reply. If they agree, run `xa link` at the repo root, then `xa doctor`.
+```
+
+- 條件：`.claude/skills` 不存在；`.claude` 不存在，或是實體資料夾；`.agents/skills` 是實體資料夾，裡面至少有一個 skill。這是 clone 之後還沒執行 `xa link` 的情況。
+- 找 skill 時最多看 `.agents/skills` 的 50 個項目。
+- 連結失效或指向別處時不回報；`xa doctor` 會回報。
+- `xa link` 會拒絕的資料夾（見「專案指令不在 home 執行」）不回報。這個判斷不看 `CLAUDE_CONFIG_DIR`。
+- `--agent` 目前只接受 `claude`。Copilot CLI 與 `agy` 也可能讀 `.claude/skills`，它們的規則還沒有實測。
+
+兩句共同的規則：
+
+- 回報的資料夾含有 `.git` 時寫 `at the repo root`，否則寫 `in the folder this session started in`。
+- 不執行 git，也不執行其他程式。不跟隨連結。不印出檔案的內容。
+- 不讀使用者層的設定檔。`--home` 與 `XA_HOME` 可以給，但不使用。
+- 檢查時發生的錯誤不印出，結束代碼是 0。PATH 不存在也是 0。只有用法錯誤是 2。
+- 句子只說檔案寫了什麼。xa 不知道是誰寫的，所以要不要接續、要不要執行 `xa link`，都由使用者決定。
+
+Claude Code 的寫法（plugin 的 `hooks/hooks.json`，或你自己的 `settings.json`）：
+
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|clear",
+        "hooks": [
+          { "type": "command", "command": "xa hook session-start --agent claude \"$CLAUDE_PROJECT_DIR\"", "timeout": 20 }
+        ]
+      }
+    ]
+  }
+}
+```
+
+- `matcher` 讓它只在新的 session 與 `/clear` 之後執行。工作中途壓縮時不執行。
+- plugin 的 hook 找不到 `bin/` 裡的程式，要寫完整路徑（研究 `25` §5，實測）。
+- xa 不替你寫這個設定。其他三個工具的 hook 沒有實測。
+
 ## 全域層指令（選用）
 
 這些指令修改家目錄裡各工具的設定。不執行它們，專案層也能正常使用（決策 `0010`）。
@@ -452,6 +524,8 @@ NAME 必須和磁碟上的名稱完全相同。只差在大小寫（A 到 Z）�
 | 130 | 被中斷（Ctrl+C）。上方的輸出列出已完成的步驟 |
 
 開始修改後才失敗時，訊息會說明哪些步驟已完成，以及備份在哪裡。
+
+`xa hook session-start` 是例外：只有用法錯誤是 2，其他情況都是 0。
 
 ## git 是否忽略
 

@@ -27,6 +27,7 @@
 | [0011](0011-trust-boundary.md) | 信任邊界：xa 用在你信任的 repo | 使用者的問題：這些處理都必要嗎 | 已決定 |
 | [0012](0012-any-existing-file-as-start.md) | 任何一個既有的檔案都能當起點 | 使用者的要求：有其中一個就可以 | 已實作 |
 | [0013](0013-guide-command-for-setup.md) | 設定的引導：`xa guide` 印出給 agent 的步驟 | 使用者的問題：`xa init` 之後，能不能讓 agent 帶著完成設定 | 已實測 |
+| [0014](0014-claude-code-plugin.md) | 分發：用 Claude Code plugin 包裝 xa，另加 session 開始的提醒 | 範圍較小的問題 2；使用者的要求：把 xa 包成 plugin | 已決定 |
 
 ## 合起來的樣子
 
@@ -34,7 +35,7 @@
 |---|---|---|
 | 專案規則與知識地圖 | 專案的 `AGENTS.md` | 直接讀。既有專案的 `CLAUDE.md` 用一行 `@AGENTS.md` 指過去（`0012`） |
 | 專案知識 | 專案的 `docs/` | 依 `AGENTS.md` 的地圖讀 |
-| 進行中的任務 | 專案根目錄的 `HANDOFF.md` | `handoff`、`resume` 兩個 skill，加上 `AGENTS.md` 的規則 |
+| 進行中的任務 | 專案根目錄的 `HANDOFF.md` | `handoff`、`resume` 兩個 skill，加上 `AGENTS.md` 的規則。Claude Code 裝了 plugin 時，session 開始另有一行提醒（`0014`） |
 | 專案 skills | 專案的 `.agents/skills/` 或 `.claude/skills/` | 另一個路徑是連結（`0012`） |
 | 專案 MCP server | 專案的 `.mcp.json` | Codex 與 `agy` 讀 `xa mcp` 產生的檔 |
 | 個人規則（選用，`0010`） | `~/.agents/instructions/shared.md` | `xa sync` 寫到四個工具各自的位置 |

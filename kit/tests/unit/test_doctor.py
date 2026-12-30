@@ -86,7 +86,7 @@ def test_doctor_refuses_missing_project(home, tmp_path, run_xa):
 
 def test_unbounded_ancestors_reach_filesystem_root(tmp_path):
     # The autouse fixture bounds doctor.ancestors; check the real walk directly.
-    chain = doctor._all_ancestors(tmp_path)
+    chain = fsutil.all_ancestors(tmp_path)
     assert chain[0] == tmp_path
     assert chain[-1] == Path(tmp_path.anchor)
 
