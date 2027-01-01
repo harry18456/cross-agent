@@ -213,7 +213,7 @@ xa: The skills at the repo root are in .agents/skills, but .claude/skills does n
 - 沒做過 `xa init` 的專案，`.gitignore` 沒有 `.claude/skills` 那一行。照檢查二的句子執行 `xa link` 之後，`git add -A` 可能把連結裡的 skill 當成複本提交。句子因此要模型接著執行 `xa doctor`，它會回報這件事。
 - 檢查二的第 4 個條件不知道 `CLAUDE_CONFIG_DIR`。專案的 `.claude` 就是 Claude Code 的設定資料夾時，xa 會建議 `xa link`，而 `xa link` 會拒絕並說明原因。
 - 檢查一的句子會在每個新的 session 出現，直到交接檔被設成 `done`。
-- 沒有實測：從 GitHub 安裝、macOS、在 Linux 的 Claude Code 載入 plugin、其他三個工具（`25` §12）。
+- 沒有實測：更新 plugin 之後的行為、macOS、在 Linux 的 Claude Code 載入 plugin、其他三個工具（`25` §12）。
 
 ## 驗證
 
@@ -228,6 +228,7 @@ xa: The skills at the repo root are in .agents/skills, but .claude/skills does n
 | 真的用 `uv` 安裝 Python | 兩個包裝檔都成功；從 hook 執行時沒有安裝 |
 | 成品的端到端測試 | 7 個專案與 8 個 skill 情境都符合這份規格（`25` §10） |
 | 從本機的 marketplace 安裝 | 成功；3 個專案的提醒都正確，4 個 skill 都有載入（`25` §10.3） |
+| 從 GitHub 安裝（2027-01-01） | 成功；2 個專案的提醒都正確，4 個 skill 都有載入（`25` §10.3） |
 | 審查 | 安全與程式品質各 2 輪 |
 
 審查改變的事：

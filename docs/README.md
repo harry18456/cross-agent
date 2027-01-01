@@ -64,7 +64,7 @@
 | [research/22-config-dir-probes.md](research/22-config-dir-probes.md) | `CLAUDE_CONFIG_DIR`、`CODEX_HOME`、`COPILOT_HOME` 的隔離實測（Windows），以及不登入的觀察方法 | 完成 |
 | [research/23-linux-tool-probes.md](research/23-linux-tool-probes.md) | Claude Code、Codex、Copilot CLI 在 Linux（WSL）的讀檔實測：symlink、檔名大小寫、XDG、設定資料夾變數、Codex 信任表 | 完成 |
 | [research/24-orca.md](research/24-orca.md) | Orca：在一個 app 裡執行與協調多個 agent；用對話紀錄交接 | 完成；只有文件與原始碼依據 |
-| [research/25-claude-code-plugin.md](research/25-claude-code-plugin.md) | 把 xa 包成 Claude Code plugin 的實測（Windows）：不安裝就執行、`bin/`、`SessionStart` hook、執行檔、輸出編碼 | 完成；只測了 Windows，用 `--plugin-dir` 與本機的 marketplace |
+| [research/25-claude-code-plugin.md](research/25-claude-code-plugin.md) | 把 xa 包成 Claude Code plugin 的實測（Windows）：不安裝就執行、`bin/`、`SessionStart` hook、執行檔、輸出編碼 | 完成；只測了 Windows，用 `--plugin-dir` 與 marketplace |
 
 每份文件的規則：
 
@@ -678,7 +678,7 @@ Hooks 與 subagent 定義沒有標準。Agent Plugins 1.0.0 明文排除這兩�
 
 1. MCP 設定的同步：add-mcp 或 rulesync。
 2. plugin 當分發管道：Codex、Copilot CLI、`agy` 都能讀或匯入 `.claude-plugin/` 格式。`05` §6.1 有一個同時提供 Claude 格式與 Agent Plugins 格式的實例。
-   - Claude Code 的部分已經決定（`decisions/0014`），並用 `--plugin-dir` 與本機的 marketplace 實測（`25`）。從 GitHub 安裝沒有實測。
+   - Claude Code 的部分已經決定（`decisions/0014`），並用 `--plugin-dir` 與 marketplace 實測（`25`）。
    - 其他 3 個工具的安裝都沒有實測。
 3. hooks 與 subagent 定義的同步：沒有標準。
 4. 要不要安裝 Copilot CLI 來做實測。目前關於它的結論全部來自文件。
